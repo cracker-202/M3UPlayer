@@ -19,7 +19,10 @@ import androidx.tv.material3.Text
 @Composable
 fun CineTabs(
     selected: CineSection,
-    onSelect: (CineSection) -> Unit
+    onSelect: (CineSection) -> Unit,
+    onSearch: () -> Unit = {},
+    query: String = "",
+    onClearSearch: () -> Unit = {}
 ) {
     val television = isTelevision()
 
@@ -51,6 +54,7 @@ fun CineTabs(
                             CineSection.MOVIES -> "🎬 Películas"
                             CineSection.SERIES -> "🍿 Series"
                             CineSection.LIVE_TV -> "📡 TV en vivo"
+                        CineSection.IPTV -> "📺 Listas IPTV"
                         }
                     )
                 }
@@ -70,8 +74,31 @@ fun CineTabs(
                         CineSection.MOVIES -> "🎬 Películas"
                         CineSection.SERIES -> "🍿 Series"
                         CineSection.LIVE_TV -> "📡 TV en vivo"
+                        CineSection.IPTV -> "📺 Listas IPTV"
                     }
                 )
+            }
+        }
+
+        if (!television) {
+            MobileButton(onClick = onSearch) {
+                Text("🔍 Buscar")
+            }
+        } else {
+            Button(onClick = onSearch) {
+                Text("🔍 Buscar")
+            }
+        }
+
+        if (query.isNotBlank()) {
+            if (!television) {
+                MobileButton(onClick = onClearSearch) {
+                    Text("✕")
+                }
+            } else {
+                Button(onClick = onClearSearch) {
+                    Text("✕")
+                }
             }
         }
     }

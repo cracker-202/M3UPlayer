@@ -35,6 +35,7 @@ data class UiState(
     val playlists: List<RemotePlaylist> = emptyList(),
     val playbackRevision: Int = 0,
     val channels: List<Channel> = emptyList(),
+    val liveChannels: List<Channel> = emptyList(),
     val movies: List<Channel> = emptyList(),
     val series: List<Channel> = emptyList(),
     val catalogLoading: Boolean = false,
@@ -203,6 +204,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         catalogJob = null
         _ui.update {
             it.copy(
+                liveChannels = emptyList(),
                 movies = emptyList(),
                 series = emptyList(),
                 catalogLoading = false,
@@ -221,16 +223,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             try {
-                val catalog = catalogCache.load(source)
-                val movies = CatalogClassifier.movies(catalog)
-                val series = CatalogClassifier.series(catalog)
+                val catalog = catalogCache.load(source, preferCached = true)
+                val (movies, series, live) =
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        val (m, s) = CatalogClassifier.classify(catalog)
+                        Triple(m, s, catalog.filterNot {
+                            CatalogClassifier.isMovie(it) ||
+                            CatalogClassifier.isSeries(it)
+                        })
+                    }
 
                 _ui.update {
                     it.copy(
+                        liveChannels = live,
                         movies = movies,
                         series = series,
                         catalogLoading = false
                     )
+                }
+
+                if (catalogCache.needsRefresh()) {
+                    try {
+                        val updated = catalogCache.load(source)
+
+                        val (newMovies, newSeries, newLive) =
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                val (m, s) = CatalogClassifier.classify(updated)
+                                Triple(m, s, updated.filterNot {
+                                    CatalogClassifier.isMovie(it) ||
+                                    CatalogClassifier.isSeries(it)
+                                })
+                            }
+
+                        _ui.update {
+                            it.copy(
+                                liveChannels = newLive,
+                                movies = newMovies,
+                                series = newSeries
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Conservamos el catalogo anterior.
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -265,8 +301,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadJob = viewModelScope.launch {
             _ui.update { it.copy(loading = true, error = null) }
             try {
+                val cached = repository.readCached(url)
+
+                if (cached != null) {
+                    _ui.update {
+                        it.copy(loading = false, channels = cached)
+                    }
+
+                    if (!forceRefresh && !repository.needsRefresh(url)) {
+                        return@launch
+                    }
+                }
+
                 val list = repository.load(url, forceRefresh)
-                _ui.update { it.copy(loading = false, channels = list) }
+
+                _ui.update {
+                    it.copy(loading = false, channels = list)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

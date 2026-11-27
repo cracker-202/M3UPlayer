@@ -14,6 +14,16 @@ class ChannelRepository(
 ) {
     private val cache = PlaylistCache(context)
 
+    suspend fun readCached(source: String): List<Channel>? =
+        withContext(Dispatchers.IO) {
+            cache.read(source)
+        }
+
+    suspend fun needsRefresh(source: String): Boolean =
+        withContext(Dispatchers.IO) {
+            !cache.isFresh(source)
+        }
+
     suspend fun load(
         source: String,
         forceRefresh: Boolean = false

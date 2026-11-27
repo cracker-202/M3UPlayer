@@ -20,14 +20,23 @@ class CatalogCache(
     // El ViewModel conserva las películas y series clasificadas.
     // Evitamos duplicar el catálogo completo en memoria.
 
-    suspend fun load(source: String): List<Channel> =
+    suspend fun needsRefresh(): Boolean =
+        withContext(Dispatchers.IO) {
+            !file.exists() ||
+                System.currentTimeMillis() - file.lastModified() !in 0 until ttl
+        }
+
+    suspend fun load(
+        source: String,
+        preferCached: Boolean = false
+    ): List<Channel> =
         withContext(Dispatchers.IO) {
 
             val fresh = file.exists() &&
                 System.currentTimeMillis() -
                 file.lastModified() in 0 until ttl
 
-            if (!fresh) {
+            if (!fresh && !(preferCached && file.exists())) {
                 try {
                     val request = Request.Builder()
                         .url(source)
@@ -79,8 +88,29 @@ class CatalogCache(
                 }
             }
 
-            file.bufferedReader().use { reader ->
+            val binary = File(
+                file.parentFile,
+                "zorrillo_catalog.bin"
+            )
+
+            if (binary.exists() &&
+                binary.lastModified() >= file.lastModified()
+            ) {
+                CatalogBinaryCache.load(binary)?.let {
+                    return@withContext it
+                }
+            }
+
+            val catalog = file.bufferedReader().use { reader ->
                 M3uParser.parseLines(reader.lineSequence())
             }
+
+            try {
+                CatalogBinaryCache.save(binary, catalog)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+            }
+
+            catalog
         }
 }

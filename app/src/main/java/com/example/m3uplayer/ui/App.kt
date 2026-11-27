@@ -1,5 +1,25 @@
 package com.example.m3uplayer.ui
 
+import com.example.m3uplayer.R
+
+import androidx.compose.ui.unit.sp
+
+import androidx.compose.ui.text.font.FontStyle
+
+import androidx.compose.ui.text.font.FontWeight
+
+import androidx.compose.ui.res.painterResource
+
+import androidx.compose.ui.graphics.Color
+
+import androidx.compose.ui.Alignment
+
+import androidx.compose.foundation.layout.size
+
+import androidx.compose.foundation.layout.Row
+
+import androidx.compose.foundation.Image
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -30,12 +50,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.m3uplayer.data.Channel
+import com.example.m3uplayer.data.SeriesOrganizer
+import com.example.m3uplayer.data.SeriesShow
 import com.example.m3uplayer.data.CatalogSource
 
 private data class PlaybackRequest(
     val channels: List<Channel>,
     val index: Int,
-    val preferVlc: Boolean = false
+
 )
 
 @Composable
@@ -43,6 +65,10 @@ fun App(vm: MainViewModel) {
     val state by vm.ui.collectAsStateWithLifecycle()
 
     var playback by remember(state.playbackRevision) { mutableStateOf<PlaybackRequest?>(null) }
+    var selectedShow by remember {
+        mutableStateOf<SeriesShow?>(null)
+    }
+
     var restoreTick by remember { mutableIntStateOf(0) }
     var cineSection by remember { mutableStateOf(CineSection.MOVIES) }
     var showPlaylistDialog by remember { mutableStateOf(false) }
@@ -51,6 +77,73 @@ fun App(vm: MainViewModel) {
     var showAdultPin by remember { mutableStateOf(false) }
     var adultsUnlocked by remember { mutableStateOf(false) }
     var pinError by remember { mutableStateOf<String?>(null) }
+
+    val seriesCache = androidx.compose.runtime.produceState<
+        Pair<List<SeriesShow>, List<Channel>>?
+    >(
+        null, state.series, adultsUnlocked, state.activated
+    ) {
+        value = null
+
+        if (state.activated) {
+            val source = state.series
+            val unlocked = adultsUnlocked
+
+            value = kotlinx.coroutines.withContext(
+                kotlinx.coroutines.Dispatchers.Default
+            ) {
+                val allowed = source.filter {
+                    unlocked || !isAdultChannel(it)
+                }
+
+                val shows = SeriesOrganizer.organize(allowed)
+
+                val organized = shows.flatMap { show ->
+                    show.episodes.map { it.channel }
+                }.toHashSet()
+
+                val cards = shows.map { show ->
+                    show.episodes.first().channel.copy(
+                        name = show.name,
+                        logo = show.logo
+                    )
+                } + allowed.filter {
+                    it !in organized
+                }
+
+                shows to cards
+            }
+        }
+    }
+
+    val cachedSeries = seriesCache.value
+
+    val seriesCards = remember(
+        cachedSeries, state.query
+    ) {
+        val query = state.query.trim()
+        val cache = cachedSeries
+
+        if (cache == null) {
+            emptyList()
+        } else if (query.isEmpty()) {
+            cache.second
+        } else {
+            val matchingIds = cache.first.filter { show ->
+                show.name.contains(query, ignoreCase = true) ||
+                show.episodes.any {
+                    it.channel.name.contains(query, ignoreCase = true)
+                }
+            }.map {
+                it.episodes.first().channel.id
+            }.toHashSet()
+
+            cache.second.filter {
+                it.id in matchingIds ||
+                it.name.contains(query, ignoreCase = true)
+            }
+        }
+    }
 
     LaunchedEffect(state.ready, state.activated) {
         if (state.ready && !state.activated) {
@@ -70,9 +163,56 @@ fun App(vm: MainViewModel) {
         if (state.activated) Column(
             modifier = Modifier.fillMaxSize()
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher),
+                    contentDescription = "Mascota Zorrillo TV",
+                    modifier = Modifier.size(42.dp)
+                )
+
+                Spacer(Modifier.width(10.dp))
+
+                Text(
+                    text = "ZORRILLO",
+                    color = Color.White,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Black,
+                    fontStyle = FontStyle.Italic
+                )
+
+                Spacer(Modifier.width(6.dp))
+
+                Box(
+                    modifier = Modifier
+                        .background(
+                            Color(0xFFD4A843),
+                            RoundedCornerShape(6.dp)
+                        )
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "TV",
+                        color = Color.Black,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+            }
+
             CineTabs(
                 selected = cineSection,
-                onSelect = { cineSection = it }
+                onSelect = {
+                    cineSection = it
+                    vm.setQuery("")
+                },
+                onSearch = { showSearchDialog = true },
+                query = state.query,
+                onClearSearch = { vm.setQuery("") }
             )
 
             Box(modifier = Modifier.weight(1f)) {
@@ -82,23 +222,56 @@ fun App(vm: MainViewModel) {
                         val allCatalog = if (cineSection == CineSection.MOVIES)
                             state.movies else state.series
 
-                        val catalog = remember(allCatalog, adultsUnlocked) {
-                            if (adultsUnlocked) allCatalog
-                            else allCatalog.filterNot(::isAdultChannel)
+                        val catalog = if (cineSection == CineSection.SERIES) {
+                            seriesCards
+                        } else remember(allCatalog, adultsUnlocked, state.query) {
+                            val query = state.query.trim()
+
+                            allCatalog.filter { channel ->
+                                (adultsUnlocked || !isAdultChannel(channel)) &&
+                                (query.isEmpty() ||
+                                    channel.name.contains(query, ignoreCase = true))
+                            }
                         }
 
                         if (catalog.isNotEmpty()) {
-                            CineRows(
-                                channels = catalog,
-                                onPlay = { list, index ->
-                                    playback = PlaybackRequest(list, index, preferVlc = true)
-                                }
-                            )
+                            if (cineSection == CineSection.SERIES) {
+
+                                val shows = cachedSeries?.first.orEmpty()
+                                val cards = seriesCards
+
+                                CineRows(
+                                    channels = cards,
+                                    onPlay = { list, index ->
+                                        val card = list[index]
+                                        val show = shows.firstOrNull {
+                                            it.episodes.first().channel.id == card.id
+                                        }
+
+                                        if (show != null) {
+                                            selectedShow = show
+                                        } else {
+                                            playback = PlaybackRequest(
+                                                listOf(card), 0
+                                            )
+                                        }
+                                    }
+                                )
+                            } else {
+                                CineRows(
+                                    channels = catalog,
+                                    onPlay = { list, index ->
+                                        playback = PlaybackRequest(list, index)
+                                    }
+                                )
+                            }
                         } else {
                             androidx.tv.material3.Text(
                                 text = when {
+                                    cineSection == CineSection.SERIES && cachedSeries == null -> "Preparando series..."
                                     state.catalogLoading -> "Cargando catálogo..."
                                     state.catalogError != null -> state.catalogError
+                                    state.query.isNotBlank() -> "No se encontraron resultados"
                                     else -> "Preparando catálogo..."
                                 } ?: "",
                                 color = TextPrimary,
@@ -107,8 +280,16 @@ fun App(vm: MainViewModel) {
                         }
                     }
 
-                    CineSection.LIVE_TV -> HomeScreen(
-                        state = state,
+                    CineSection.LIVE_TV,
+                    CineSection.IPTV -> HomeScreen(
+                        state = if (cineSection == CineSection.LIVE_TV) {
+                            state.copy(
+                                channels = state.liveChannels,
+                                playlistUrl = CatalogSource.URL,
+                                loading = state.catalogLoading,
+                                error = state.catalogError
+                            )
+                        } else state,
                         restoreTick = restoreTick,
                         onPlay = { list, index ->
                             playback = PlaybackRequest(list, index)
@@ -117,7 +298,14 @@ fun App(vm: MainViewModel) {
                         onSearch = { showSearchDialog = true },
                         onClearSearch = { vm.setQuery("") },
                         onChangePlaylist = { showPlaylistDialog = true },
-                        onRefresh = vm::refresh,
+                        onRefresh = {
+                            if (cineSection == CineSection.LIVE_TV) {
+                                vm.loadCatalog(CatalogSource.URL)
+                            } else {
+                                vm.refresh()
+                            }
+                        },
+                        allowPlaylistChange = cineSection == CineSection.IPTV,
                         adultsUnlocked = adultsUnlocked,
                         onRequestAdultPin = {
                             pinError = null
@@ -128,11 +316,23 @@ fun App(vm: MainViewModel) {
             }
         }
 
+        selectedShow?.let { show ->
+            if (playback == null && state.activated) {
+                SeriesEpisodes(
+                    show = show,
+                    onDismiss = { selectedShow = null },
+                    onPlay = { list, index ->
+                        playback = PlaybackRequest(list, index)
+                    }
+                )
+            }
+        }
+
         playback?.let { request ->
             PlayerScreen(
                 channels = request.channels,
                 startIndex = request.index,
-                preferVlc = request.preferVlc,
+
                 onBack = {
                     playback = null
                     restoreTick++

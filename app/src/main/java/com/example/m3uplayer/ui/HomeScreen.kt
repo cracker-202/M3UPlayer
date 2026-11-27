@@ -44,6 +44,7 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     adultsUnlocked: Boolean,
     onRequestAdultPin: () -> Unit,
+    allowPlaylistChange: Boolean = true,
 ) {
     val visibleChannels = remember(state.channels, adultsUnlocked) {
         if (adultsUnlocked) state.channels else state.channels.filterNot { isAdultChannel(it) }
@@ -59,6 +60,7 @@ fun HomeScreen(
     ) {
         Header(
             hasPlaylist = state.playlistUrl != null,
+            allowPlaylistChange = allowPlaylistChange,
             channelCount = state.channels.size,
             onSearch = onSearch,
             onRefresh = onRefresh,
@@ -70,9 +72,14 @@ fun HomeScreen(
 
         when {
             !state.ready || state.loading -> CenteredLoading("Cargando canales…")
-            state.error != null -> ErrorState(state.error, onRefresh, onChangePlaylist)
+            state.error != null -> ErrorState(state.error, onRefresh, onChangePlaylist, allowPlaylistChange)
             state.playlistUrl == null -> EmptyState(onChangePlaylist)
-            visibleState.channels.isEmpty() -> CenteredLoading("Cargando canales…")
+            visibleState.channels.isEmpty() -> Box(
+                Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("No hay canales disponibles", color = TextSecondary)
+            }
             visibleState.query.isNotBlank() -> SearchResults(
                 visibleState, focusMemory, restoreTick, onPlay, onToggleFavorite, onClearSearch
             )
@@ -84,6 +91,7 @@ fun HomeScreen(
 @Composable
 private fun Header(
     hasPlaylist: Boolean,
+    allowPlaylistChange: Boolean,
     channelCount: Int,
     onSearch: () -> Unit,
     onRefresh: () -> Unit,
@@ -132,8 +140,10 @@ private fun Header(
             Button(onClick = onRefresh) { Text("Actualizar") }
             Spacer(Modifier.width(12.dp))
         }
-        Button(onClick = onChangePlaylist) {
-            Text(if (hasPlaylist) "Cambiar lista" else "Añadir lista")
+        if (allowPlaylistChange) {
+            Button(onClick = onChangePlaylist) {
+                Text(if (hasPlaylist) "Cambiar lista" else "Añadir lista")
+            }
         }
     }
 }
@@ -313,7 +323,7 @@ private fun EmptyState(onAddPlaylist: () -> Unit) {
 }
 
 @Composable
-private fun ErrorState(message: String, onRetry: () -> Unit, onChangePlaylist: () -> Unit) {
+private fun ErrorState(message: String, onRetry: () -> Unit, onChangePlaylist: () -> Unit, allowPlaylistChange: Boolean) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
@@ -326,7 +336,9 @@ private fun ErrorState(message: String, onRetry: () -> Unit, onChangePlaylist: (
             Spacer(Modifier.height(24.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = onRetry) { Text("Reintentar") }
-                Button(onClick = onChangePlaylist) { Text("Cambiar lista") }
+                if (allowPlaylistChange) {
+                    Button(onClick = onChangePlaylist) { Text("Cambiar lista") }
+                }
             }
         }
     }
