@@ -13,6 +13,7 @@ import com.example.m3uplayer.data.RemoteConfig
 import com.example.m3uplayer.data.RemotePlaylist
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,9 +37,17 @@ data class UiState(
     val playbackRevision: Int = 0,
     val channels: List<Channel> = emptyList(),
     val liveChannels: List<Channel> = emptyList(),
+    val liveLoading: Boolean = false,
+    val liveError: String? = null,
+    val livePlaylistUrl: String? = null,
+
     val movies: List<Channel> = emptyList(),
     val series: List<Channel> = emptyList(),
     val catalogLoading: Boolean = false,
+    val catalogUpdating: Boolean = false,
+    val catalogProgress: Int = 0,
+    val catalogUpdateMessage: String? = null,
+
     val catalogError: String? = null,
     val favorites: Set<String> = emptySet(),
     val lastChannelId: String? = null,
@@ -70,8 +79,98 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
     private var loadJob: Job? = null
+    private var liveJob: Job? = null
+    private var liveTvSource = ""
+    private var loadedLiveSource = ""
+
+    private fun fetchLiveTv(url: String, force: Boolean = false) {
+        if (!force && liveJob?.isActive == true &&
+            _ui.value.livePlaylistUrl == url) return
+
+        liveJob?.cancel()
+
+        if (url.isBlank()) {
+            liveJob = viewModelScope.launch {
+                prefs.setLastValidLiveUrl(null)
+            }
+            loadedLiveSource = ""
+            _ui.update {
+                it.copy(
+                    liveChannels = emptyList(),
+                    liveLoading = false,
+                    liveError = null,
+                    livePlaylistUrl = null
+                )
+            }
+            return
+        }
+
+        if (!_ui.value.activated) return
+
+        _ui.update {
+            it.copy(
+                liveLoading = true,
+                liveError = null,
+                livePlaylistUrl = url
+            )
+        }
+
+        liveJob = viewModelScope.launch {
+            try {
+                if (_ui.value.liveChannels.isEmpty()) {
+                    val previous = prefs.lastValidLiveUrl.first()
+
+                    if (!previous.isNullOrBlank()) {
+                        val backup = repository.readCached(previous)
+
+                        if (!backup.isNullOrEmpty() &&
+                            url == liveTvSource) {
+                            _ui.update {
+                                it.copy(liveChannels = backup)
+                            }
+                        }
+                    }
+                }
+
+                val channels = repository.load(
+                    url, forceRefresh = force
+                )
+
+                if (channels.isEmpty()) {
+                    throw IOException("Lista vacia")
+                }
+
+                if (url == liveTvSource) {
+                    if (!repository.readCached(url).isNullOrEmpty()) {
+                        prefs.setLastValidLiveUrl(url)
+                    }
+
+                    loadedLiveSource = url
+                    _ui.update {
+                        it.copy(
+                            liveChannels = channels,
+                            liveLoading = false,
+                            liveError = null
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (url == liveTvSource) {
+                    _ui.update {
+                        it.copy(
+                            liveLoading = false,
+                            liveError = "No se pudo actualizar TV en vivo"
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     init {
+        iniciarActualizacionAutomatica()
         viewModelScope.launch {
             prefs.favorites.collect { favs -> _ui.update { it.copy(favorites = favs) } }
         }
@@ -113,6 +212,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
+        val liveChanged = liveTvSource != config.liveTvUrl
+        liveTvSource = config.liveTvUrl
+
+        if (liveChanged || loadedLiveSource != liveTvSource ||
+            _ui.value.liveChannels.isEmpty()) {
+            fetchLiveTv(liveTvSource)
+        }
+
         val selected = config.playlists.firstOrNull {
             it.id == old.selectedPlaylist
         } ?: config.playlists.first {
@@ -152,6 +259,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             prefs.setActivated(true)
             _ui.update { it.copy(activated = true) }
             _ui.value.playlistUrl?.let { fetch(it) }
+            fetchLiveTv(liveTvSource)
         }
     }
 
@@ -192,6 +300,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() {
         if (!_ui.value.activated) return
+        fetchLiveTv(liveTvSource, force = true)
         _ui.value.playlistUrl?.let {
             fetch(it, forceRefresh = true)
         }
@@ -199,12 +308,133 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var catalogJob: Job? = null
 
+    private val catalogUpdater =
+        com.example.m3uplayer.data.CatalogUpdater(
+            getApplication<Application>()
+        )
+
+    private val catalogVersion =
+        com.example.m3uplayer.data.CatalogVersion(
+            getApplication<Application>()
+        )
+
+    private fun iniciarActualizacionAutomatica() {
+        viewModelScope.launch {
+            _ui.first { it.ready && it.activated }
+
+            delay(5000)
+
+            while (true) {
+                if (_ui.value.activated) {
+                    updateCatalog(automatic = true)
+                }
+
+                delay(30 * 60 * 1000L)
+            }
+        }
+    }
+
+    fun updateCatalog() {
+        updateCatalog(automatic = false)
+    }
+
+    private fun updateCatalog(automatic: Boolean) {
+        if (!_ui.value.activated ||
+            _ui.value.catalogUpdating) return
+
+        _ui.update {
+            it.copy(
+                catalogUpdating = true,
+                catalogProgress = 0,
+                catalogUpdateMessage = if (automatic) null else "Buscando actualizaciones..."
+            )
+        }
+
+        viewModelScope.launch {
+            var temp: java.io.File? = null
+            var catalogChanged = false
+
+            try {
+                catalogJob?.join()
+
+                val manifest = catalogUpdater.check()
+
+                val installed = kotlinx.coroutines.withContext(
+                    kotlinx.coroutines.Dispatchers.IO
+                ) {
+                    catalogVersion.isInstalled(manifest)
+                }
+
+                if (installed) {
+                    catalogVersion.save(manifest)
+
+                    _ui.update {
+                        it.copy(
+                            catalogUpdateMessage =
+                                if (automatic) null else "Ya tienes el catalogo actualizado"
+                        )
+                    }
+                } else {
+                    _ui.update {
+                        it.copy(
+                            catalogUpdateMessage =
+                                "Descargando catalogo..."
+                        )
+                    }
+
+                    val downloaded = catalogUpdater.download(
+                        manifest
+                    ) { progress ->
+                        _ui.update {
+                            it.copy(catalogProgress = progress)
+                        }
+                    }
+
+                    temp = downloaded
+
+                    catalogCache.installUpdate(downloaded)
+                    catalogChanged = true
+                    catalogVersion.save(manifest)
+
+                    _ui.update {
+                        it.copy(
+                            catalogUpdateMessage =
+                                "Catalogo descargado correctamente"
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(
+                        catalogUpdateMessage =
+                            "Error al actualizar: " +
+                            (e.message ?: "Error desconocido")
+                    )
+                }
+            } finally {
+                temp?.delete()
+
+                _ui.update {
+                    it.copy(catalogUpdating = false)
+                }
+            }
+
+            if (catalogChanged || !automatic) {
+                loadCatalog(
+                    com.example.m3uplayer.data.CatalogSource.URL
+                )
+            }
+        }
+    }
+
+
     fun clearCatalog() {
         catalogJob?.cancel()
         catalogJob = null
         _ui.update {
             it.copy(
-                liveChannels = emptyList(),
                 movies = emptyList(),
                 series = emptyList(),
                 catalogLoading = false,
@@ -214,6 +444,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadCatalog(source: String) {
+        if (_ui.value.catalogUpdating) return
+
         if (!_ui.value.activated) return
 
         catalogJob?.cancel()
@@ -224,18 +456,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
             try {
                 val catalog = catalogCache.load(source, preferCached = true)
-                val (movies, series, live) =
+                val (movies, series) =
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        val (m, s) = CatalogClassifier.classify(catalog)
-                        Triple(m, s, catalog.filterNot {
-                            CatalogClassifier.isMovie(it) ||
-                            CatalogClassifier.isSeries(it)
-                        })
+                        CatalogClassifier.classify(catalog)
                     }
 
                 _ui.update {
                     it.copy(
-                        liveChannels = live,
+
                         movies = movies,
                         series = series,
                         catalogLoading = false
@@ -246,18 +474,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     try {
                         val updated = catalogCache.load(source)
 
-                        val (newMovies, newSeries, newLive) =
+                        val (newMovies, newSeries) =
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                                val (m, s) = CatalogClassifier.classify(updated)
-                                Triple(m, s, updated.filterNot {
-                                    CatalogClassifier.isMovie(it) ||
-                                    CatalogClassifier.isSeries(it)
-                                })
+                                CatalogClassifier.classify(updated)
                             }
 
                         _ui.update {
                             it.copy(
-                                liveChannels = newLive,
+
                                 movies = newMovies,
                                 series = newSeries
                             )

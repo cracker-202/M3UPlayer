@@ -12,7 +12,8 @@ data class RemotePlaylist(
 
 data class RemoteConfig(
     val playlists: List<RemotePlaylist>,
-    val defaultPlaylistId: String
+    val defaultPlaylistId: String,
+    val liveTvUrl: String = ""
 ) {
     companion object {
         fun parse(json: JSONObject): RemoteConfig {
@@ -48,9 +49,19 @@ data class RemoteConfig(
                 it.id == defaultId && it.enabled
             })
 
+            val liveTvUrl = json.optString("liveTvUrl", "").trim()
+
+            if (liveTvUrl.isNotEmpty()) {
+                require(liveTvUrl.length <= 4096)
+                val uri = URI(liveTvUrl.replace(" ", "%20"))
+                require(uri.scheme in listOf("http", "https"))
+                require(!uri.host.isNullOrBlank())
+            }
+
             return RemoteConfig(
                 playlists = lists.filter { it.enabled },
-                defaultPlaylistId = defaultId
+                defaultPlaylistId = defaultId,
+                liveTvUrl = liveTvUrl
             )
         }
     }

@@ -10,6 +10,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -21,18 +25,30 @@ import com.example.m3uplayer.data.Channel
 fun CineRows(
     channels: List<Channel>,
     onPlay: (List<Channel>, Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onFocused: (Channel) -> Unit = {}
 ) {
     val groups = remember(channels) {
         channels.groupBy { it.group }.toList()
     }
 
+    val television = isTelevision()
+    val columnState = rememberLazyListState()
+    val focusCallback = rememberUpdatedState(onFocused)
+
+    LaunchedEffect(channels) {
+        channels.firstOrNull()?.let {
+            focusCallback.value(it)
+        }
+    }
+
     LazyColumn(
+        state = columnState,
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(
-            start = 48.dp,
-            end = 48.dp,
-            top = 16.dp,
+            start = 20.dp,
+            end = 20.dp,
+            top = 6.dp,
             bottom = 48.dp
         ),
         verticalArrangement = Arrangement.spacedBy(24.dp)
@@ -40,7 +56,22 @@ fun CineRows(
         itemsIndexed(
             groups,
             key = { _, group -> group.first }
-        ) { _, group ->
+        ) { rowIndex, group ->
+            val rowState = rememberLazyListState()
+
+            if (!television) {
+                LaunchedEffect(rowState, columnState, group.second) {
+                    snapshotFlow {
+                        if (columnState.firstVisibleItemIndex == rowIndex)
+                            rowState.firstVisibleItemIndex
+                        else -1
+                    }.collect { index ->
+                        group.second.getOrNull(index)?.let {
+                            focusCallback.value(it)
+                        }
+                    }
+                }
+            }
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -51,7 +82,8 @@ fun CineRows(
                 )
 
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    state = rowState,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(
                         top = 8.dp,
                         bottom = 8.dp
@@ -66,7 +98,8 @@ fun CineRows(
                             onClick = {
                                 onPlay(group.second, index)
                             },
-                            modifier = Modifier.width(160.dp)
+                            modifier = Modifier.width(120.dp),
+                            onFocused = onFocused
                         )
                     }
                 }

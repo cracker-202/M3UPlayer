@@ -8,17 +8,41 @@ import okhttp3.Request
 import java.io.File
 
 class CatalogCache(
-    context: Context,
+    private val context: Context,
     private val client: OkHttpClient
 ) {
     private val file = File(
         context.filesDir,
-        "zorrillo_catalog.m3u"
+        "zorrillo_catalog_v7.m3u"
     )
 
     private val ttl = 24 * 60 * 60 * 1000L
     // El ViewModel conserva las películas y series clasificadas.
     // Evitamos duplicar el catálogo completo en memoria.
+
+
+    suspend fun installUpdate(temp: File) =
+        withContext(Dispatchers.IO) {
+
+            require(temp.exists() && temp.length() > 0)
+            require(temp.parentFile == file.parentFile)
+
+            val binary = File(
+                file.parentFile,
+                "zorrillo_catalog_v7.bin"
+            )
+
+            if (binary.exists() && !binary.delete()) {
+                throw PlaylistException(
+                    "No se pudo invalidar la cache"
+                )
+            }
+
+            android.system.Os.rename(
+                temp.absolutePath,
+                file.absolutePath
+            )
+        }
 
     suspend fun needsRefresh(): Boolean =
         withContext(Dispatchers.IO) {
@@ -32,11 +56,27 @@ class CatalogCache(
     ): List<Channel> =
         withContext(Dispatchers.IO) {
 
+            if (source == "asset:///catalogo.m3u" && !file.exists()) {
+                val temp = File(file.parentFile, "catalogo_v7.tmp")
+                try {
+                    context.assets.open("catalogo.m3u").use { input ->
+                        temp.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    if (!temp.renameTo(file)) {
+                        throw PlaylistException("Error al guardar catalogo")
+                    }
+                } finally {
+                    if (temp.exists()) temp.delete()
+                }
+            }
+
             val fresh = file.exists() &&
                 System.currentTimeMillis() -
                 file.lastModified() in 0 until ttl
 
-            if (!fresh && !(preferCached && file.exists())) {
+            if (source != "asset:///catalogo.m3u" && !fresh && !(preferCached && file.exists())) {
                 try {
                     val request = Request.Builder()
                         .url(source)
@@ -90,7 +130,7 @@ class CatalogCache(
 
             val binary = File(
                 file.parentFile,
-                "zorrillo_catalog.bin"
+                "zorrillo_catalog_v7.bin"
             )
 
             if (binary.exists() &&

@@ -5,6 +5,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +41,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -54,17 +60,26 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.example.m3uplayer.data.Channel
-import kotlinx.coroutines.delay
+import com.example.m3uplayer.data.SeriesOrganizer
+import com.example.m3uplayer.data.CatalogClassifier
 
-private fun mediaItem(url: String, forceHls: Boolean): MediaItem =
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import com.example.m3uplayer.security.DeviceActivation
+
+private fun mediaItem(url: String, forceHls: Boolean, id: String): MediaItem =
     MediaItem.Builder()
         .setUri(url)
+        .setMediaId(id)
         .apply { if (forceHls) setMimeType(MimeTypes.APPLICATION_M3U8) }
         .build()
 
@@ -91,11 +106,33 @@ fun PlayerScreen(
         com.example.m3uplayer.data.CatalogClassifier.isMovie(channel) ||
         com.example.m3uplayer.data.CatalogClassifier.isSeries(channel)
 
+    val isSeries = CatalogClassifier.isSeries(channel)
+
+    val seriesShows = remember(channels) {
+        SeriesOrganizer.organize(channels)
+    }
+
+    val currentShow = seriesShows.firstOrNull { show ->
+        show.episodes.any { it.channel.id == channel.id }
+    }
+
+    val currentEpisode = currentShow?.episodes?.firstOrNull {
+        it.channel.id == channel.id
+    }
+
+    val seasonEpisodes = currentShow?.episodes?.filter {
+        it.season == currentEpisode?.season
+    }.orEmpty()
+
     var buffering by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoTick by remember { mutableIntStateOf(0) }
     var infoVisible by remember { mutableStateOf(true) }
     var userPaused by remember { mutableStateOf(false) }
+
+    var lastSeekTime by remember(channel.id) {
+        mutableStateOf(0L)
+    }
 
     val focusRequester = remember { FocusRequester() }
     var playerViewRef by remember {
@@ -117,7 +154,15 @@ fun PlayerScreen(
             .setBufferDurationsMs(15000, 50000, 2500, 5000)
             .build()
 
-        ExoPlayer.Builder(context)
+        ExoPlayer.Builder(
+            context,
+            DefaultRenderersFactory(context)
+                .setExtensionRendererMode(
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                )
+        )
+            .setSeekBackIncrementMs(10000L)
+            .setSeekForwardIncrementMs(10000L)
             .setLoadControl(loadControl)
             .build()
     }
@@ -127,11 +172,63 @@ fun PlayerScreen(
             override fun onPlaybackStateChanged(state: Int) {
                 if (
                     state == Player.STATE_ENDED &&
-                    com.example.m3uplayer.data.CatalogClassifier.isSeries(channel) &&
-                    index < channels.lastIndex
+                    isVod &&
+                    exo.currentMediaItem?.mediaId == channel.id
                 ) {
-                    index++
-                    return
+                    context.getSharedPreferences(
+                        "zorrillo_playback_progress",
+                        android.content.Context.MODE_PRIVATE
+                    ).edit()
+                        .remove(channel.id)
+                        .remove("duration:" + channel.id)
+                        .remove("updated:" + channel.id)
+                        .apply()
+                }
+
+                if (
+                    state == Player.STATE_ENDED &&
+                    isSeries &&
+                    exo.currentMediaItem?.mediaId == channel.id
+                ) {
+                    val next = currentShow?.episodes
+                        ?.dropWhile { it.channel.id != channel.id }
+                        ?.drop(1)
+                        ?.firstOrNull()
+
+                    val nextIndex = channels.indexOfFirst {
+                        it.id == next?.channel?.id
+                    }
+
+                    currentShow?.let { show ->
+                        val prefs = context.getSharedPreferences(
+                            "zorrillo_playback_progress",
+                            android.content.Context.MODE_PRIVATE
+                        )
+
+                        val key = "last_series:" +
+                            show.group + ":" + show.name
+
+                        val editor = prefs.edit()
+
+                        if (nextIndex >= 0) {
+                            editor.putString(
+                                key, channels[nextIndex].id
+                            )
+                            editor.putLong(
+                                "updated:" + channels[nextIndex].id,
+                                System.currentTimeMillis()
+                            )
+                        } else {
+                            editor.putString(key, "__completed__")
+                        }
+
+                        editor.apply()
+                    }
+
+                    if (nextIndex >= 0) {
+                        index = nextIndex
+                        return
+                    }
                 }
 
                 buffering = state == Player.STATE_BUFFERING
@@ -145,6 +242,12 @@ fun PlayerScreen(
                 errorMessage = "Error: ${error.errorCodeName} - ${error.cause?.javaClass?.simpleName.orEmpty()}"
             }
         }
+
+        exo.trackSelectionParameters =
+            exo.trackSelectionParameters
+                .buildUpon()
+                .setPreferredAudioLanguage("es")
+                .build()
 
         exo.addListener(listener)
 
@@ -169,16 +272,44 @@ fun PlayerScreen(
     fun saveProgress() {
         if (!isVod || !exo.isCurrentMediaItemSeekable) return
         if (exo.duration <= 0) return
-        if (exo.currentMediaItem?.localConfiguration?.uri?.toString() != channel.url) return
+        if (exo.currentMediaItem?.mediaId != channel.id) return
+
+        if (exo.playbackState == Player.STATE_ENDED) {
+            progressPrefs.edit()
+                .remove(channel.id)
+                .remove("duration:" + channel.id)
+                .remove("updated:" + channel.id)
+                .apply()
+            return
+        }
 
         val position = exo.currentPosition
+        val duration = exo.duration
 
-        if (exo.duration - position < 15000L) {
-            progressPrefs.edit().remove(channel.id).apply()
+        if (duration - position < 15000L) {
+            progressPrefs.edit()
+                .remove(channel.id)
+                .remove("duration:" + channel.id)
+                .remove("updated:" + channel.id)
+                .apply()
         } else if (position > 0L) {
             progressPrefs.edit()
                 .putLong(channel.id, position)
+                .putLong("duration:" + channel.id, duration)
+                .putLong("updated:" + channel.id, System.currentTimeMillis())
                 .apply()
+        }
+    }
+
+
+    fun playEpisode(target: Channel) {
+        val targetIndex = channels.indexOfFirst {
+            it.id == target.id
+        }
+
+        if (targetIndex >= 0 && targetIndex != index) {
+            saveProgress()
+            index = targetIndex
         }
     }
 
@@ -189,16 +320,41 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(channel.url) {
+    LaunchedEffect(channel.id, channel.url) {
         errorMessage = null
         buffering = true
 
         val factory = OkHttpDataSource.Factory(client)
             .setUserAgent("VLC/3.0.18 LibVLC/3.0.18")
 
+
+        exo.stop()
+        exo.clearMediaItems()
+
+        val playbackUrl = try {
+            if (channel.url.startsWith("zorrillo://video/")) {
+                val mid = channel.url
+                    .removePrefix("zorrillo://video/")
+                    .toLong()
+
+                withContext(Dispatchers.IO) {
+                    DeviceActivation.authorizeStream(mid, "video")
+                }
+            } else {
+                channel.url
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            buffering = false
+            errorMessage = "No se pudo autorizar la reproduccion"
+            return@LaunchedEffect
+        }
+
         val item = mediaItem(
-            channel.url,
-            channel.url.contains(".m3u8", ignoreCase = true)
+            playbackUrl,
+            playbackUrl.contains(".m3u8", ignoreCase = true),
+            channel.id
         )
 
         exo.setMediaSource(
@@ -215,6 +371,20 @@ fun PlayerScreen(
             if (savedPosition > 0L) {
                 exo.seekTo(savedPosition)
             }
+        }
+
+        if (isSeries && currentShow != null) {
+            progressPrefs.edit()
+                .putString(
+                    "last_series:" + currentShow.group +
+                        ":" + currentShow.name,
+                    channel.id
+                )
+                .putLong(
+                    "updated:" + channel.id,
+                    System.currentTimeMillis()
+                )
+                .apply()
         }
 
         exo.prepare()
@@ -244,9 +414,30 @@ fun PlayerScreen(
         }
     }
 
+    var ultimoAtras by remember(channel.id) {
+        mutableStateOf(-3001L)
+    }
+
     BackHandler {
-        saveProgress()
-        onBack()
+        if (isVod) {
+            val ahora = android.os.SystemClock.elapsedRealtime()
+
+            if (ahora - ultimoAtras <= 3000L) {
+                saveProgress()
+                onBack()
+            } else {
+                ultimoAtras = ahora
+
+                android.widget.Toast.makeText(
+                    context,
+                    "Presiona nuevamente para salir",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            saveProgress()
+            onBack()
+        }
     }
 
     Box(
@@ -255,8 +446,78 @@ fun PlayerScreen(
             .background(Color.Black)
             .focusRequester(focusRequester)
             .focusable()
+            .onPreviewKeyEvent { event ->
+                val view = playerViewRef
+
+                if (
+                    isSeries &&
+                    event.key == Key.DirectionDown &&
+                    event.type == KeyEventType.KeyDown &&
+                    view?.isControllerFullyVisible != true
+                ) {
+                    view?.showController()
+                    view?.requestFocus()
+                    return@onPreviewKeyEvent true
+                }
+
+                if (
+                    isVod &&
+                    view?.isControllerFullyVisible != true &&
+                    (event.key == Key.DirectionLeft ||
+                     event.key == Key.DirectionRight)
+                ) {
+                    if (event.type == KeyEventType.KeyDown) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+
+                        if (
+                            event.nativeKeyEvent.repeatCount == 0 ||
+                            now - lastSeekTime >= 500L
+                        ) {
+                            lastSeekTime = now
+
+                            if (exo.isCurrentMediaItemSeekable) {
+                                if (event.key == Key.DirectionRight) {
+                                    exo.seekForward()
+                                } else {
+                                    exo.seekBack()
+                                }
+                            }
+                        }
+                    }
+
+                    true
+                } else {
+                    false
+                }
+            }
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+
+                    if (
+                        isVod &&
+                        playerViewRef?.isControllerFullyVisible == true &&
+                        playerViewRef?.hasFocus() == true
+                    ) {
+                        return@onKeyEvent false
+                    }
+
+                if (
+                    isVod &&
+                    (event.key == Key.DirectionLeft ||
+                     event.key == Key.DirectionRight)
+                ) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+
+                    if (
+                        event.nativeKeyEvent.repeatCount > 0 &&
+                        now - lastSeekTime < 500L
+                    ) {
+                        return@onKeyEvent true
+                    }
+
+                    lastSeekTime = now
+                }
+
                 when (event.key) {
                     Key.DirectionUp, Key.ChannelUp -> {
                         if (isVod) return@onKeyEvent false
@@ -335,6 +596,18 @@ fun PlayerScreen(
                     useController = isVod
                     controllerShowTimeoutMs = 5000
                     controllerAutoShow = true
+
+                    findViewById<androidx.media3.ui.DefaultTimeBar>(
+                        androidx.media3.ui.R.id.exo_progress
+                    )?.apply {
+                        setKeyTimeIncrement(10000L)
+                        setPlayedColor(0xFFE53935.toInt())
+                        setScrubberColor(0xFFE53935.toInt())
+                        setBufferedColor(0xFF777777.toInt())
+                        setUnplayedColor(0xFF444444.toInt())
+                    }
+
+                    setShowSubtitleButton(true)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     keepScreenOn = true
@@ -345,6 +618,178 @@ fun PlayerScreen(
                 playerViewRef = view
                 view.useController = isVod
                 view.isFocusable = isVod
+
+                val controller = view.findViewById<
+                    androidx.media3.ui.PlayerControlView
+                >(androidx.media3.ui.R.id.exo_controller)
+
+                controller?.let { controls ->
+                    val scrollId = 0x00F01234
+
+                    var scroll = controls.findViewById<
+                        android.widget.HorizontalScrollView
+                    >(scrollId)
+
+                    if (scroll == null) {
+                        scroll = android.widget.HorizontalScrollView(
+                            view.context
+                        ).apply {
+                            id = scrollId
+                            isHorizontalScrollBarEnabled = false
+                            setBackgroundColor(0xEE101114.toInt())
+                        }
+
+                        controls.addView(
+                            scroll,
+                            android.widget.FrameLayout.LayoutParams(
+                                -1,
+                                (64 * view.resources.displayMetrics.density).toInt(),
+                                android.view.Gravity.BOTTOM
+                            )
+                        )
+                    }
+
+                    val episodeScroll = scroll!!
+
+                    episodeScroll.visibility =
+                        if (isSeries && seasonEpisodes.isNotEmpty())
+                            android.view.View.VISIBLE
+                        else android.view.View.GONE
+
+                    controls.setAnimationEnabled(false)
+
+                    val extra = if (
+                        isSeries && seasonEpisodes.isNotEmpty()
+                    ) {
+                        (64 * view.resources.displayMetrics.density).toInt()
+                    } else 0
+
+                    val bar = controls.findViewById<android.view.View>(
+                        androidx.media3.ui.R.id.exo_bottom_bar
+                    )
+
+                    val timeBar = controls.findViewById<android.view.View>(
+                        androidx.media3.ui.R.id.exo_progress
+                    )
+
+                    bar?.let {
+                        val lp = it.layoutParams as
+                            android.widget.FrameLayout.LayoutParams
+                        if (lp.bottomMargin != extra) {
+                            lp.bottomMargin = extra
+                            it.layoutParams = lp
+                        }
+                    }
+
+                    timeBar?.let {
+                        val lp = it.layoutParams as
+                            android.widget.FrameLayout.LayoutParams
+
+                        val margin = (
+                            52 * view.resources.displayMetrics.density
+                        ).toInt() + extra
+
+                        if (lp.bottomMargin != margin) {
+                            lp.bottomMargin = margin
+                            it.layoutParams = lp
+                        }
+                    }
+
+                    if (episodeScroll.tag != channel.id) {
+                        episodeScroll.tag = channel.id
+                        episodeScroll.removeAllViews()
+
+                        val row = android.widget.LinearLayout(
+                            view.context
+                        ).apply {
+                            orientation =
+                                android.widget.LinearLayout.HORIZONTAL
+                            gravity = android.view.Gravity.CENTER_VERTICAL
+                        }
+
+                        episodeScroll.addView(row)
+
+                        fun addEpisodeButton(
+                            label: String,
+                            active: Boolean,
+                            action: () -> Unit
+                        ) {
+                            val button = android.widget.Button(
+                                view.context
+                            ).apply {
+                                text = label
+                                isAllCaps = false
+                                isFocusable = true
+                                setTextColor(android.graphics.Color.WHITE)
+
+                                val normal = if (active)
+                                    0xFFE53935.toInt()
+                                else 0xFF292A2E.toInt()
+
+                                fun paint(focused: Boolean) {
+                                    background =
+                                        android.graphics.drawable.GradientDrawable().apply {
+                                            cornerRadius = 12f
+                                            setColor(normal)
+                                            if (focused) {
+                                                setStroke(
+                                                    3,
+                                                    android.graphics.Color.WHITE
+                                                )
+                                            }
+                                        }
+                                }
+
+                                paint(false)
+
+                                setOnFocusChangeListener { _, focused ->
+                                    paint(focused)
+                                }
+
+                                setOnClickListener { action() }
+                            }
+
+                            val lp = android.widget.LinearLayout.LayoutParams(
+                                -2, -2
+                            )
+                            lp.setMargins(6, 4, 6, 4)
+                            row.addView(button, lp)
+                        }
+
+                        if (isSeries) {
+                            addEpisodeButton(
+                                "T" + (currentEpisode?.season ?: 1),
+                                false
+                            ) {}
+
+                            seasonEpisodes.forEach { episode ->
+                                addEpisodeButton(
+                                    episode.episode.toString(),
+                                    episode.channel.id == channel.id
+                                ) {
+                                    playEpisode(episode.channel)
+                                }
+                            }
+
+                            val next = currentShow?.episodes
+                                ?.dropWhile {
+                                    it.channel.id != channel.id
+                                }
+                                ?.drop(1)
+                                ?.firstOrNull()
+
+                            if (next != null) {
+                                addEpisodeButton(
+                                    "Siguiente episodio",
+                                    false
+                                ) {
+                                    playEpisode(next.channel)
+                                }
+                            }
+                        }
+                    }
+                }
+
             },
             modifier = Modifier.fillMaxSize(),
         )

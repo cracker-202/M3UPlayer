@@ -1,5 +1,7 @@
 package com.example.m3uplayer.ui
 
+import com.example.m3uplayer.data.SmartSearch
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,7 +69,47 @@ fun HomeScreen(
             onChangePlaylist = onChangePlaylist,
             onRequestAdultPin = onRequestAdultPin,
             adultsUnlocked = adultsUnlocked,
+            catalogUpdating = state.catalogUpdating,
+            catalogProgress = state.catalogProgress,
+
         )
+
+        if (!allowPlaylistChange) {
+            state.catalogUpdateMessage?.let { message ->
+                Text(
+                    text = message,
+                    color = Gold,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
+
+            if (state.catalogUpdating) {
+                Spacer(Modifier.height(8.dp))
+
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .background(
+                            TextSecondary.copy(alpha = 0.25f),
+                            RoundedCornerShape(3.dp)
+                        )
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(
+                                state.catalogProgress.coerceIn(0, 100) / 100f
+                            )
+                            .height(6.dp)
+                            .background(
+                                Gold,
+                                RoundedCornerShape(3.dp)
+                            )
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(16.dp))
 
         when {
@@ -90,6 +132,9 @@ fun HomeScreen(
 
 @Composable
 private fun Header(
+    catalogUpdating: Boolean,
+    catalogProgress: Int,
+
     hasPlaylist: Boolean,
     allowPlaylistChange: Boolean,
     channelCount: Int,
@@ -137,7 +182,33 @@ private fun Header(
         if (hasPlaylist) {
             Button(onClick = onSearch) { Text("Buscar") }
             Spacer(Modifier.width(12.dp))
-            Button(onClick = onRefresh) { Text("Actualizar") }
+            if (isTelevision()) {
+                Button(
+                onClick = onRefresh,
+                enabled = allowPlaylistChange || !catalogUpdating
+            ) {
+                Text(
+                    when {
+                        allowPlaylistChange -> "Actualizar"
+                        catalogUpdating -> "Actualizando $catalogProgress%"
+                        else -> "Actualizar canales"
+                    }
+                )
+            }
+            } else {
+                androidx.compose.material3.Button(
+                onClick = onRefresh,
+                enabled = allowPlaylistChange || !catalogUpdating
+            ) {
+                Text(
+                    when {
+                        allowPlaylistChange -> "Actualizar"
+                        catalogUpdating -> "Actualizando $catalogProgress%"
+                        else -> "Actualizar canales"
+                    }
+                )
+            }
+            }
             Spacer(Modifier.width(12.dp))
         }
         if (allowPlaylistChange) {
@@ -242,9 +313,11 @@ private fun SearchResults(
 ) {
     val query = state.query.trim()
     val results = remember(state.channels, query) {
-        state.channels.filter {
-            it.name.contains(query, ignoreCase = true) || it.group.contains(query, ignoreCase = true)
-        }
+        SmartSearch.rank(
+            state.channels,
+            query,
+            includeGroup = true
+        )
     }
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -15,6 +15,22 @@ class Prefs(context: Context) {
 
     private val store = context.applicationContext.dataStore
 
+    private val keyLiveBackup =
+        stringPreferencesKey("last_valid_live_url")
+
+    val lastValidLiveUrl: Flow<String?> =
+        store.data.map { it[keyLiveBackup] }
+
+    suspend fun setLastValidLiveUrl(url: String?) {
+        store.edit {
+            if (url.isNullOrBlank()) {
+                it.remove(keyLiveBackup)
+            } else {
+                it[keyLiveBackup] = url
+            }
+        }
+    }
+
     private val keyActivated = booleanPreferencesKey("activated")
     private val keyUrl = stringPreferencesKey("playlist_url")
     private val keyFavorites = stringSetPreferencesKey("favorites")

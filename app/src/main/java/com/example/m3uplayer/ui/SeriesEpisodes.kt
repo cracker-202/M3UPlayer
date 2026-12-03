@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import androidx.tv.material3.MaterialTheme
 import com.example.m3uplayer.data.Channel
@@ -74,7 +73,7 @@ fun SeriesEpisodes(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(seasons) { season ->
-                    Button(
+                    AdaptiveButton(
                         onClick = {
                             selectedSeason = season
                         }
@@ -96,7 +95,7 @@ fun SeriesEpisodes(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(episodes) { episode ->
-                    Button(
+                    AdaptiveButton(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
                             val index = show.episodes.indexOf(episode)
@@ -117,7 +116,7 @@ fun SeriesEpisodes(
 
             Spacer(Modifier.height(12.dp))
 
-            Button(onClick = onDismiss) {
+            AdaptiveButton(onClick = onDismiss) {
                 Text("Volver")
             }
         }

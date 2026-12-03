@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.m3uplayer"
         minSdk = 22
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 10
+        versionName = "9.0"
     }
 
     buildTypes {
@@ -47,6 +47,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":audio-ffmpeg"))
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
 

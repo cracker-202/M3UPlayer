@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "M3UPlayer"
 include(":app")
+
+include(":audio-ffmpeg")

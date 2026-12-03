@@ -11,3 +11,6 @@
 *.apk
 
 app/src/main/java/com/example/m3uplayer/data/CatalogSource.kt
+
+/external/
+/.kotlin/

@@ -55,6 +55,7 @@ fun CineTabs(
                             CineSection.SERIES -> "🍿 Series"
                             CineSection.LIVE_TV -> "📡 TV en vivo"
                         CineSection.IPTV -> "📺 Listas IPTV"
+                        CineSection.CONTINUE_WATCHING -> "🕒 Continuar viendo"
                         }
                     )
                 }
@@ -75,6 +76,7 @@ fun CineTabs(
                         CineSection.SERIES -> "🍿 Series"
                         CineSection.LIVE_TV -> "📡 TV en vivo"
                         CineSection.IPTV -> "📺 Listas IPTV"
+                        CineSection.CONTINUE_WATCHING -> "🕒 Continuar viendo"
                     }
                 )
             }

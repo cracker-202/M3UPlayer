@@ -226,6 +226,31 @@ object DeviceActivation {
         )
     }
 
+
+    fun authorizeStream(
+        mid: Long,
+        kind: String = "video"
+    ): String {
+        require(mid > 0)
+        require(kind == "video" || kind == "poster")
+
+        val id = deviceId()
+        val challenge = requestChallenge()
+        val path = "/stream/authorize"
+
+        val message =
+            "zorrillo-stream-v1\n$path\n$id\n$challenge\n$kind\n$mid"
+
+        val payload = JSONObject()
+            .put("deviceId", id)
+            .put("challenge", challenge)
+            .put("signature", sign(message))
+            .put("mid", mid)
+            .put("kind", kind)
+
+        return post(path, payload).getString("url")
+    }
+
     private class ApiException(
         val code: Int,
         val content: String
