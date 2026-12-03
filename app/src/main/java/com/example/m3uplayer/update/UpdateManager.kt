@@ -2,7 +2,8 @@ package com.example.m3uplayer.update
 
 import android.content.Context
 import android.os.Build
-import kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import okhttp3.OkHttpClient
