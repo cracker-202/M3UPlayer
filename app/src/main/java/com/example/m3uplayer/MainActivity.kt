@@ -1,6 +1,7 @@
 package com.example.m3uplayer
 
 import android.os.Bundle
+import com.example.m3uplayer.update.UpdateDialog
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -25,6 +26,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             M3UTheme {
+                UpdateDialog()
                 var status by remember {
                     mutableStateOf("checking")
                 }

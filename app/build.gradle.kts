@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.m3uplayer"
         minSdk = 22
         targetSdk = 34
-        versionCode = 10
-        versionName = "9.0"
+        versionCode = 11
+        versionName = "10.0"
     }
 
     buildTypes {
