@@ -1,9 +1,9 @@
-name: Build Zorrillo TV V11 agenda test
+name: Prepare Zorrillo TV 11.4 OTA
 
 on:
   workflow_dispatch:
   push:
-    branches: [zorrillo-v11-agenda-test]
+    branches: [zorrillo-v11-4-ota]
 
 permissions:
   contents: read
@@ -35,28 +35,65 @@ jobs:
       - name: Build Zorrillo TV
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon assembleDebug  :app:testDebugUnitTest --tests "*.AgendaTest"
+          ./gradlew --no-daemon assembleRelease :app:testDebugUnitTest --tests "*.AgendaTest" --tests "*.MobileTouchTest"
 
 
-      - name: Check ESPN scoreboard availability
+      - name: Sign Zorrillo TV with original key
+        env:
+          KEYSTORE_B64: ${{ secrets.ZORRILLO_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          KEY="$RUNNER_TEMP/zorrillo.keystore"
+          trap 'rm -f "$KEY"' EXIT
+
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEY"
+
+          SIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+
+          APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          mkdir -p ota
+          OUT="ota/Zorrillo-TV-11.4.apk"
+
+          "$SIGNER" sign \
+            --ks "$KEY" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out "$OUT" "$APK"
+
+          "$SIGNER" verify --print-certs "$OUT" > "$RUNNER_TEMP/firma.txt"
+
+          grep -qi 'ec2e1c8e0a0a428ae911189e9e8bab1efb1d4b3ec0093e8ad37e96312613ae4b' "$RUNNER_TEMP/firma.txt"
+
+          rm -f "$APK"
+
+          echo "FIRMA ORIGINAL VERIFICADA"
+
+
+          test "$(apkanalyzer manifest application-id "$OUT")" = "com.example.m3uplayer"
+          test "$(apkanalyzer manifest version-code "$OUT")" = "17"
+          test "$(apkanalyzer manifest version-name "$OUT")" = "11.4"
+          test "$(apkanalyzer manifest debuggable "$OUT")" = "false"
+          python3 - <<'PY'
+          import json,hashlib,pathlib
+          apk=pathlib.Path("ota/Zorrillo-TV-11.4.apk")
+          assert 0 < apk.stat().st_size < 150*1024*1024
+          data=dict(versionCode=17,versionName="11.4",apkUrl="https://pub-90a35ea33eb044fb83410d8889a780da.r2.dev/"+apk.name,sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),notes="Agenda deportiva, selección de señales, controles táctiles y carga a pantalla completa.")
+          apk.with_name("version.json").write_text(json.dumps(data,ensure_ascii=False,indent=2))
+          PY
+
+      - name: Verify current update endpoint
         continue-on-error: true
         run: |
-          curl --max-time 15 -fsS 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=20250101&limit=100' | python3 -c 'import json,sys; e=json.load(sys.stdin)["events"]; assert e[0]["competitions"][0]["competitors"][0]["team"]'
-      - name: Verify isolated test APK
-        run: |
-          set -eu
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          test "$(apkanalyzer manifest application-id "$APK")" = "com.example.m3uplayer.agenda114"
-          test "$(apkanalyzer manifest version-name "$APK")" = "11.4-prueba"
-          mv "$APK" "$(dirname "$APK")/Zorrillo-TV-11.4-Prueba.apk"
-
-      - name: Upload Zorrillo TV APK
+          curl --max-time 15 -sS -o "$RUNNER_TEMP/manifest" -w "OTA endpoint HTTP %{http_code}\\n" 'https://pub-90a35ea33eb044fb83410d8889a780da.r2.dev/version.json'
+          python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); print("OTA existing version code:",int(v["versionCode"]))' "$RUNNER_TEMP/manifest"
+      - name: Save signed OTA package
         uses: actions/upload-artifact@v4
         with:
-          name: Zorrillo-TV-11.4-Prueba
-          path: app/build/outputs/apk/debug/Zorrillo-TV-11.4-Prueba.apk
+          name: Zorrillo-TV-11.4-OTA
+          path: |
+            ota/Zorrillo-TV-11.4.apk
+            ota/version.json
           if-no-files-found: error
-
-
-      - name: Simulate Android touchscreen
-        run: ./gradlew --no-daemon :app:testDebugUnitTest --tests "*.MobileTouchTest"

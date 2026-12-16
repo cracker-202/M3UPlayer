@@ -13,8 +13,7 @@ android {
         minSdk = 22
         targetSdk = 34
         versionCode = 17
-        versionName = "11.4-prueba"
-        applicationIdSuffix = ".agenda114"
+        versionName = "11.4"
     }
 
     buildTypes {
