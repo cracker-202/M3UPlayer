@@ -1,9 +1,9 @@
-name: Build Zorrillo TV APK
+name: Build Zorrillo TV Astra test
 
 on:
   workflow_dispatch:
   push:
-    branches: [premium-v10-ota]
+    branches: [zorrillo-astra-test]
 
 permissions:
   contents: read
@@ -27,7 +27,7 @@ jobs:
 
       - name: Generate catalog configuration
         env:
-          CATALOG_URL: ${{ secrets.ZORRILLO_CATALOG_URL }}
+          CATALOG_URL: "https://example.invalid/catalog.json"
         run: |
           python3 - <<'PYGEN'
           import os
@@ -60,41 +60,17 @@ jobs:
           ./gradlew --no-daemon assembleDebug
 
 
-      - name: Sign Zorrillo TV with original key
-        env:
-          KEYSTORE_B64: ${{ secrets.ZORRILLO_KEYSTORE_B64 }}
+      - name: Verify isolated test APK
         run: |
-          set -euo pipefail
-          umask 077
-
-          KEY="$RUNNER_TEMP/zorrillo.keystore"
-          trap 'rm -f "$KEY"' EXIT
-
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEY"
-
-          SIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-          OUT="app/build/outputs/apk/debug/Zorrillo-TV-FIRMADA.apk"
-
-          "$SIGNER" sign \
-            --ks "$KEY" \
-            --ks-key-alias androiddebugkey \
-            --ks-pass pass:android \
-            --key-pass pass:android \
-            --out "$OUT" "$APK"
-
-          "$SIGNER" verify --print-certs "$OUT" > "$RUNNER_TEMP/firma.txt"
-
-          grep -qi 'ec2e1c8e0a0a428ae911189e9e8bab1efb1d4b3ec0093e8ad37e96312613ae4b' "$RUNNER_TEMP/firma.txt"
-
-          rm -f "$APK"
-
-          echo "FIRMA ORIGINAL VERIFICADA"
+          set -eu
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test "$(apkanalyzer manifest application-id "$APK")" = "com.example.m3uplayer.astratest"
+          test "$(apkanalyzer manifest version-name "$APK")" = "10.1-astra-test"
+          mv "$APK" "$(dirname "$APK")/Zorrillo-TV-Astra-Test.apk"
 
       - name: Upload Zorrillo TV APK
         uses: actions/upload-artifact@v4
         with:
-          name: Zorrillo-TV-V10-OTA-TEST1
-          path: app/build/outputs/apk/debug/*.apk
+          name: Zorrillo-TV-Astra-Test
+          path: app/build/outputs/apk/debug/Zorrillo-TV-Astra-Test.apk
           if-no-files-found: error
