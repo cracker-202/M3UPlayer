@@ -18,6 +18,31 @@ import org.robolectric.annotation.LooperMode
 class MobileTouchTest {
     @get:Rule val ui=createComposeRule()
 
+    @Test fun panelStartupThenRetry() {
+        var state by mutableStateOf(UiState(ready=true, activated=true))
+        var live by mutableStateOf(false)
+        var attempts=0
+        ui.setContent {
+            HomeScreen(state=state,restoreTick=0,onPlay={_,_->},onToggleFavorite={},onSearch={},
+                onClearSearch={},onChangePlaylist={},onRefresh={ attempts++ },adultsUnlocked=false,
+                onRequestAdultPin={},allowPlaylistChange=!live)
+        }
+        ui.onNodeWithText("Cargando lista…").assertIsDisplayed()
+        ui.onNodeWithText("Añadir lista").assertDoesNotExist()
+        ui.onNodeWithText("Añade tu lista M3U").assertDoesNotExist()
+        ui.runOnIdle { live=true }
+        ui.onNodeWithText("Cargando canales…").assertIsDisplayed()
+        ui.runOnIdle { state=state.copy(error="Panel no disponible") }
+        ui.onNodeWithText("Reintentar").performTouchInput { click() }
+        ui.runOnIdle {
+            Assert.assertEquals(1,attempts)
+            live=false
+            state=state.copy(error=null,playlistUrl="https://example.invalid",loading=true)
+        }
+        ui.onNodeWithText("Cambiar lista").assertIsDisplayed()
+        ui.onNodeWithText("Añadir lista").assertDoesNotExist()
+    }
+
     @Test fun loadingScreens() {
         var iptv by mutableStateOf(false)
         var playing by mutableStateOf(false)

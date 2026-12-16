@@ -63,7 +63,7 @@ fun HomeScreen(
     ) {
         Header(
             onAgenda = onAgenda,
-            hasPlaylist = state.playlistUrl != null,
+            hasPlaylist = !state.playlistUrl.isNullOrBlank(),
             allowPlaylistChange = allowPlaylistChange,
             channelCount = state.channels.size,
             onSearch = onSearch,
@@ -115,12 +115,13 @@ fun HomeScreen(
         Spacer(Modifier.height(16.dp))
 
         when {
-            !state.ready || state.loading -> ChannelLoading(
+            !state.ready || state.loading ||
+                (state.playlistUrl.isNullOrBlank() && state.error == null) -> ChannelLoading(
                 iptv = allowPlaylistChange,
                 detail = if (allowPlaylistChange) state.playlists.firstOrNull { it.id == state.selectedPlaylist }?.name else null
             )
-            state.error != null -> ErrorState(state.error, onRefresh, onChangePlaylist, allowPlaylistChange)
-            state.playlistUrl == null -> EmptyState(onChangePlaylist)
+            state.error != null -> ErrorState(state.error, onRefresh, onChangePlaylist,
+                allowPlaylistChange && state.playlists.isNotEmpty())
             visibleState.channels.isEmpty() -> Box(
                 Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -165,9 +166,9 @@ private fun Header(
                     )
                 ) { androidx.compose.material3.Text("Agenda deportiva") }
             }
-            if (allowPlaylistChange) {
+            if (allowPlaylistChange && hasPlaylist) {
                 AdaptiveButton(onClick = onChangePlaylist) {
-                    Text(if (hasPlaylist) "Cambiar lista" else "Añadir lista")
+                    Text("Cambiar lista")
                 }
             }
             if (hasPlaylist) {
@@ -234,9 +235,9 @@ private fun Header(
             }
             Spacer(Modifier.width(12.dp))
         }
-        if (allowPlaylistChange) {
+        if (allowPlaylistChange && hasPlaylist) {
             AdaptiveButton(onClick = onChangePlaylist) {
-                Text(if (hasPlaylist) "Cambiar lista" else "Añadir lista")
+                Text("Cambiar lista")
             }
         }
     }
@@ -387,27 +388,6 @@ private fun SearchResults(
 }
 
 @Composable
-private fun EmptyState(onAddPlaylist: () -> Unit) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                "Añade tu lista M3U",
-                style = MaterialTheme.typography.headlineLarge,
-                color = TextPrimary,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Pega la dirección (URL) de tu lista .m3u o .m3u8 para ver tus canales.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = TextSecondary,
-            )
-            Spacer(Modifier.height(24.dp))
-            AdaptiveButton(onClick = onAddPlaylist) { Text("Añadir lista") }
-        }
-    }
-}
-
-@Composable
 private fun ErrorState(message: String, onRetry: () -> Unit, onChangePlaylist: () -> Unit, allowPlaylistChange: Boolean) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -418,7 +398,7 @@ private fun ErrorState(message: String, onRetry: () -> Unit, onChangePlaylist: (
             )
             Spacer(Modifier.height(8.dp))
             Text(message, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AdaptiveButton(onClick = onRetry) { Text("Reintentar") }
                 if (allowPlaylistChange) {

@@ -82,6 +82,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var liveJob: Job? = null
     private var liveTvSource = ""
     private var loadedLiveSource = ""
+    private val panelRefresh = kotlinx.coroutines.channels.Channel<Unit>(
+        kotlinx.coroutines.channels.Channel.CONFLATED
+    )
+
+    suspend fun waitForPanelRefresh() {
+        kotlinx.coroutines.withTimeoutOrNull(30_000L) { panelRefresh.receive() }
+    }
+
+    fun retryPanel() {
+        if (!_ui.value.activated) return
+        _ui.update { state ->
+            state.copy(
+                loading = state.playlistUrl == null || state.loading,
+                liveLoading = state.livePlaylistUrl == null || state.liveLoading,
+                error = if (state.playlistUrl == null) null else state.error,
+                liveError = if (state.livePlaylistUrl == null) null else state.liveError
+            )
+        }
+        panelRefresh.trySend(Unit)
+    }
 
     private fun fetchLiveTv(url: String, force: Boolean = false) {
         if (!force && liveJob?.isActive == true &&
@@ -98,7 +118,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(
                     liveChannels = emptyList(),
                     liveLoading = false,
-                    liveError = null,
+                    liveError = "El panel no tiene una lista de TV en vivo habilitada.",
                     livePlaylistUrl = null
                 )
             }
@@ -197,16 +217,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         if (config == null) {
             loadJob?.cancel()
+            liveJob?.cancel()
+            liveTvSource = ""
+            loadedLiveSource = ""
 
             _ui.update {
                 it.copy(
+                    livePlaylistUrl = null,
+                    liveLoading = false,
+                    liveChannels = emptyList(),
+                    liveError = "No se pudo obtener la configuración del panel.",
                     playlists = emptyList(),
                     playlistUrl = null,
                     channels = emptyList(),
                     loading = false,
                     playbackRevision = it.playbackRevision +
                         if (old.playlistUrl != null) 1 else 0,
-                    error = "Configuracion remota no disponible."
+                    error = "No se pudo obtener la configuración del panel."
                 )
             }
             return
@@ -237,6 +264,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 selectedPlaylist = selected.id,
                 playlistUrl = selected.url,
                 channels = if (changed) emptyList() else it.channels,
+                loading = if (changed) old.activated else it.loading,
                 playbackRevision = it.playbackRevision +
                     if (changed) 1 else 0,
                 error = if (changed) null else it.error
@@ -282,6 +310,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 selectedPlaylist = id,
                 playlistUrl = selected.url,
                 query = "",
+                loading = true,
+                error = null,
                 channels = emptyList(),
                 playbackRevision = it.playbackRevision + 1
             )

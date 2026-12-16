@@ -14,7 +14,7 @@ import com.example.m3uplayer.ui.MainViewModel
 import com.example.m3uplayer.ui.ActivationScreen
 import com.example.m3uplayer.security.DeviceActivation
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -63,6 +63,8 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
 
+                                // Do not discard the first response on a cold start.
+                                viewModel.ui.first { it.ready }
                                 viewModel.applyRemoteConfig(
                                     if (result.second == "active")
                                         result.third
@@ -76,7 +78,7 @@ class MainActivity : ComponentActivity() {
                                 deviceId = result.first
                                 status = result.second
 
-                                delay(30000L)
+                                viewModel.waitForPanelRefresh()
                             }
                         } finally {
                             viewModel.clearCatalog()
@@ -102,3 +104,4 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+

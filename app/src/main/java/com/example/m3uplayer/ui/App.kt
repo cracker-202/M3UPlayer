@@ -578,7 +578,8 @@ fun App(vm: MainViewModel) {
                         onClearSearch = { vm.setQuery("") },
                         onChangePlaylist = { showPlaylistDialog = true },
                         onRefresh = {
-                            vm.refresh()
+                            val url = if (cineSection == CineSection.LIVE_TV) state.livePlaylistUrl else state.playlistUrl
+                            if (url.isNullOrBlank()) vm.retryPanel() else vm.refresh()
                         },
                         allowPlaylistChange = cineSection == CineSection.IPTV,
                         adultsUnlocked = adultsUnlocked,
