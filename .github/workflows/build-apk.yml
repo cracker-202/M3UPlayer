@@ -68,15 +68,15 @@ jobs:
         run: |
           set -eu
           APK=app/build/outputs/apk/debug/app-debug.apk
-          test "$(apkanalyzer manifest application-id "$APK")" = "com.example.m3uplayer.agendatouch"
-          test "$(apkanalyzer manifest version-name "$APK")" = "11.1-agenda-touch"
-          mv "$APK" "$(dirname "$APK")/Zorrillo-TV-Agenda-Tactil.apk"
+          test "$(apkanalyzer manifest application-id "$APK")" = "com.example.m3uplayer.agenda112"
+          test "$(apkanalyzer manifest version-name "$APK")" = "11.2-prueba"
+          mv "$APK" "$(dirname "$APK")/Zorrillo-TV-11.2-Prueba.apk"
 
       - name: Upload Zorrillo TV APK
         uses: actions/upload-artifact@v4
         with:
-          name: Zorrillo-TV-Agenda-Tactil
-          path: app/build/outputs/apk/debug/Zorrillo-TV-Agenda-Tactil.apk
+          name: Zorrillo-TV-11.2-Prueba
+          path: app/build/outputs/apk/debug/Zorrillo-TV-11.2-Prueba.apk
           if-no-files-found: error
 
 

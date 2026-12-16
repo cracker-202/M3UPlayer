@@ -33,6 +33,25 @@ https://example.invalid/3
 https://example.invalid/4""")
         assertEquals(2,rankSports(sportsOnly(data)).size)
     }
+    @Test fun regionsAndFallbacks() {
+        val rows=M3uParser.parse("""#EXTM3U
+#EXTINF:-1 group-title="Deportes",ESPN MX FHD
+https://example.invalid/mx
+#EXTINF:-1 group-title="Deportes",ESPN HD
+https://example.invalid/unmarked
+#EXTINF:-1 group-title="Deportes USA",ESPN 1080p
+https://example.invalid/us
+#EXTINF:-1 group-title="Deportes USA",ESPN 2
+https://example.invalid/two
+#EXTINF:-1 group-title="Deportes USA",ESPN+
+https://example.invalid/plus""")
+        val fixture=Fixture("1",0L,"NBA","","A","B","","",true,false,"",listOf("ESPN US"))
+        val index=rows.groupBy{station(it.name)}
+        assertEquals(listOf("us","unmarked"),fixtureMatches(fixture,index).map{it.url.substringAfterLast("/")})
+        assertEquals("México",channelRegion(rows.first()))
+        assertEquals(0,fixtureMatches(fixture.copy(networks=emptyList()),index).size)
+        assertEquals(3,fixtureMatches(fixture.copy(networks=listOf("ESPN")),index).size)
+    }
     @Test fun fixture() {
         val json=JSONObject("""{"events":[{"id":"1","date":"2026-01-01T01:00Z","status":{"type":{"state":"in"}},"competitions":[{"competitors":[{"homeAway":"away","team":{"shortDisplayName":"Visitante"},"score":"1"},{"homeAway":"home","team":{"shortDisplayName":"Local"},"score":"2"}],"broadcasts":[{"names":["ESPN2"]}]}]}]}""")
         val g=Fixtures.parse(json,"Liga MX","mex").single()

@@ -97,6 +97,7 @@ private fun mediaItem(url: String, forceHls: Boolean, id: String): MediaItem =
 fun PlayerScreen(
     channels: List<Channel>,
     startIndex: Int,
+    fromIptv: Boolean = false,
     onBack: () -> Unit,
     onWatched: (Channel) -> Unit,
 ) {
@@ -126,6 +127,7 @@ fun PlayerScreen(
         it.season == currentEpisode?.season
     }.orEmpty()
 
+    var started by remember(channel.url) { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var vodControls by remember { mutableStateOf(false) }
@@ -172,6 +174,8 @@ fun PlayerScreen(
 
     DisposableEffect(exo, index) {
         val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() { started = true }
+
             override fun onPlaybackStateChanged(state: Int) {
                 if (
                     state == Player.STATE_ENDED &&
@@ -236,6 +240,7 @@ fun PlayerScreen(
 
                 buffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
+                    if (exo.videoFormat == null) started = true
                     errorMessage = null
                 }
             }
@@ -802,7 +807,9 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (buffering && errorMessage == null) {
+        if (!isVod && !started && buffering && errorMessage == null) {
+            ChannelLoading(fromIptv, channel.name, connecting = true)
+        } else if (buffering && errorMessage == null) {
             CircularProgressIndicator(
                 color = Accent,
                 modifier = Modifier.align(Alignment.Center).size(56.dp),
@@ -831,7 +838,7 @@ fun PlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = infoVisible && !isVod,
+            visible = infoVisible && !isVod && started,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),

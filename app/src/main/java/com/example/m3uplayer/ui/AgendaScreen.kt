@@ -61,11 +61,17 @@ private val dim=Color(0xffc1c1d0)
     var all by remember {mutableStateOf(false)}
     var index by remember(state.playlists,state.livePlaylistUrl){mutableStateOf<List<Channel>>(emptyList())}
     var indexing by remember {mutableStateOf(true)}
+    var sourcesByUrl by remember(state.playlists,state.livePlaylistUrl) { mutableStateOf<Map<String,String>>(emptyMap()) }
+    var searchOpen by remember {mutableStateOf(false)}
+    var query by remember(selected,all){mutableStateOf("")}
     var lost by remember {mutableIntStateOf(0)}
     val tabs=remember {List(7){FocusRequester()}}
     val first=remember {FocusRequester()}
     val showPicker=selected!=null || all
-    BackHandler(!playing) { if(showPicker){selected=null;all=false} else close() }
+    BackHandler(!playing && !searchOpen) {
+        if(query.isNotBlank()) query=""
+        else if(showPicker){selected=null;all=false} else close()
+    }
     LaunchedEffect(key,tick,playing) {
         if(playing) return@LaunchedEffect
         var forced=tick>0
@@ -84,10 +90,16 @@ private val dim=Color(0xffc1c1d0)
         val sources=state.playlists.filter{it.enabled}.map {it.url}.distinct()
         val base=withContext(Dispatchers.Default) { sportsOnly(state.liveChannels)+
             if(state.playlistUrl in sources) sportsOnly(state.channels) else emptyList() }
+        val labels=mutableMapOf<String,String>()
+        val names=state.playlists.associate {it.url to it.name}
+        val liveIds=state.liveChannels.mapTo(hashSetOf()){it.url}
+        for(ch in base) labels[ch.url]=if(ch.url in liveIds) "TV en vivo" else names[state.playlistUrl]?:"IPTV"
+        sourcesByUrl=labels.toMap()
         index=rankSports(base)
         val gate=Semaphore(2)
-        val jobs=sources.filter { it!=state.livePlaylistUrl &&
-            (it!=state.playlistUrl || state.channels.isEmpty() || tick>0) }.map { url ->
+        val remaining=sources.filter { it!=state.livePlaylistUrl &&
+            (it!=state.playlistUrl || state.channels.isEmpty() || tick>0) }
+        val jobs=remaining.map { url ->
             async(Dispatchers.IO) {
                 gate.withPermit {
                     try {sportsOnly(vm.agendaChannels(url,tick>0))}
@@ -96,28 +108,45 @@ private val dim=Color(0xffc1c1d0)
                 }
             }
         }
-        for(job in jobs) {
+        for((pos,job) in jobs.withIndex()) {
             val batch=job.await()
-            if(batch==null) lost++ else index=rankSports(index+batch)
+            if(batch==null) lost++ else {
+                for(ch in batch) if(ch.url !in labels) labels[ch.url]=names[remaining[pos]]?:"IPTV"
+                sourcesByUrl=labels.toMap()
+                index=withContext(Dispatchers.Default){rankSports(index+batch)}
+            }
         }
         indexing=false
     }
     val indexed=remember(index){index.groupBy{station(it.name)}}
     val matches=remember(indexed,result,selected){
         (result?.games.orEmpty()+listOfNotNull(selected)).associate { game ->
-            game.id to game.networks.flatMap { indexed[station(it)].orEmpty() }.distinctBy{it.url}
+            game.id to fixtureMatches(game,indexed)
         }
     }
-    val options=remember(index,selected,matches) {
-        (matches[selected?.id].orEmpty()+index).distinctBy{it.url}
+    val suggested = matches[selected?.id].orEmpty()
+    val options=remember(index,selected,suggested,query,sourcesByUrl,all) {
+        val rows=if(!all && suggested.isNotEmpty() && query.isBlank()) suggested else index
+        val lookup=station(query)
+        if(query.isBlank()) rows else rows.filter { ch ->
+            val tag=listOf(ch.name, ch.group, channelRegion(ch).orEmpty(), sourcesByUrl[ch.url].orEmpty()).joinToString(" ")
+            tag.contains(query,true) || (lookup.isNotBlank() && station(ch.name).contains(lookup))
+        }
     }
-    LaunchedEffect(tv,showPicker,playing,options.isEmpty()) {
+    val pickerList=rememberLazyListState()
+    LaunchedEffect(showPicker,query,all,selected?.id){pickerList.scrollToItem(0)}
+    LaunchedEffect(tv,showPicker,playing,options.isEmpty(),query,all) {
         if(tv && !playing) {
             withFrameNanos { }
-            if(showPicker && options.isNotEmpty()) first.requestFocus()
-            else tabs[day].requestFocus()
+            if(showPicker && options.isNotEmpty()) {
+                pickerList.scrollToItem(0)
+                withFrameNanos { }
+                runCatching { first.requestFocus() }.onFailure { tabs[day].requestFocus() }
+            } else tabs[day].requestFocus()
         }
     }
+    if(searchOpen) SearchDialog(initial=query,suggestionChannels=index,
+        onDismiss={searchOpen=false},onSearch={query=it.trim();searchOpen=false})
     val list=rememberLazyListState()
     LaunchedEffect(key){list.scrollToItem(0)}
     val swipe = if (tv || playing || showPicker) Modifier else Modifier.agendaDaySwipe(day) { day=it }
@@ -148,7 +177,7 @@ private val dim=Color(0xffc1c1d0)
                 }
             }
             Row(Modifier.fillMaxWidth().height(if(tv) 39.dp else 48.dp),verticalAlignment=Alignment.CenterVertically) {
-                val info=selected?.let { it.home+" vs "+it.away+"  ·  "+it.networks.joinToString(" / ").ifBlank{"Sin señal anunciada"} }
+                val info=if(query.isNotBlank()) "$query · ${options.size} resultados" else selected?.let { it.home+" vs "+it.away+"  ·  "+it.networks.joinToString(" / ").ifBlank{"Sin señal anunciada"} }
                     ?: if(all) "Canales deportivos" else when {
                         fetching -> "Actualizando partidos…"
                         result?.failures==12 -> "Sin conexión con la agenda"
@@ -156,20 +185,35 @@ private val dim=Color(0xffc1c1d0)
                         else -> "Hora local  ·  ESPN"
                     }
                 Label(info,Modifier.weight(1f),font-2,dim)
-                Tile(Modifier.height(if(tv) 32.dp else 48.dp).padding(horizontal=5.dp),action={selected=null;all=true}) {
-                    Label("  "+index.size+" señales"+(if(indexing) "…" else if(lost>0) " · parcial" else "")+"  ",size=font-1)
+                if(showPicker) {
+                    Tile(Modifier.height(if(tv) 36.dp else 48.dp),action={if(query.isBlank())searchOpen=true else query=""}) {
+                        Label(if(query.isBlank())"  Buscar  " else "  Limpiar  ",size=font-1)
+                    }
+                }
+                Tile(Modifier.height(if(tv) 32.dp else 48.dp).padding(horizontal=5.dp),action={
+                    query=""
+                    if(selected!=null && suggested.isNotEmpty()) all=!all
+                    else {selected=null;all=true}
+                }) {
+                    val caption=when {
+                        selected!=null && suggested.isNotEmpty() && all -> "${suggested.size} sugeridas"
+                        selected!=null && suggested.isNotEmpty() -> "Todas (${index.size})"
+                        else -> "${index.size} señales"+(if(indexing) "…" else if(lost>0) " · parcial" else "")
+                    }
+                    Label("  $caption  ",size=font-1)
                 }
                 Tile(Modifier.height(if(tv) 32.dp else 48.dp),action={tick++;vm.refresh()}) { Label("  ↻ Actualizar  ",size=font-1) }
             }
             if(showPicker) {
-                if(options.isEmpty()) Label(if(indexing)"Leyendo listas…" else "Sin canales deportivos en las listas habilitadas.",Modifier.fillMaxWidth())
-                LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                if(options.isEmpty()) Label(if(query.isNotBlank())"No hay coincidencias" else if(indexing)"Leyendo listas…" else "Sin canales deportivos en las listas habilitadas.",Modifier.fillMaxWidth())
+                LazyColumn(Modifier.weight(1f),state=pickerList,verticalArrangement=Arrangement.spacedBy(5.dp)) {
                     itemsIndexed(options,key={_,ch->ch.url}) { i,ch ->
                         Tile(Modifier.fillMaxWidth().height(48.dp).then(if(i==0)Modifier.focusRequester(first) else Modifier),
                             action={play(options,i)}) {
                             Mark(ch.logo)
                             Label(ch.name,Modifier.weight(1f),font)
-                            Label(if(ch in matches[selected?.id].orEmpty())"Coincidencia" else ch.group,Modifier.weight(0.55f),font-2,dim)
+                            Label(channelRegion(ch)?:"Sin región",Modifier.weight(0.44f),font-2,if(ch in suggested) yellow else dim)
+                            Label(sourcesByUrl[ch.url]?:"IPTV",Modifier.weight(0.52f),font-2,dim)
                             Label("▶",Modifier.padding(horizontal=15.dp),font,purple)
                         }
                     }
@@ -185,8 +229,12 @@ private val dim=Color(0xffc1c1d0)
                     contentPadding=PaddingValues(bottom=12.dp)) {
                     items(games,key={it.id}) { game ->
                         val signals=matches[game.id].orEmpty()
+                        val direct=signals.size==1 && !game.done && game.networks.any {
+                            station(it)==station(signals.first().name) && (region(it)==null || region(it)==channelRegion(signals.first()))
+                        }
                         Tile(Modifier.fillMaxWidth().height(if(small) 50.dp else 63.dp),bg=Color(0xff13141e),action={
-                            if(signals.isNotEmpty() && !game.done) play(signals,0) else selected=game
+                            if(direct) play(signals,0)
+                            else {all=false; selected=game}
                         }) {
                             Box(Modifier.width(6.dp).fillMaxHeight().background(purple))
                             Column(Modifier.weight(1.12f),horizontalAlignment=Alignment.CenterHorizontally) {
@@ -210,10 +258,10 @@ private val dim=Color(0xffc1c1d0)
                             Row(Modifier.weight(1.55f),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
                                 val ch=signals.firstOrNull()
                                 Mark(ch?.logo,26)
-                                Label(ch?.name?:game.networks.firstOrNull()?:"Elegir canal",Modifier.weight(1f),font-2,lines=2)
+                                Label(if(game.done) "Finalizado" else if(signals.size>1) "${signals.size} señales" else ch?.name?:game.networks.firstOrNull()?:"Elegir canal",Modifier.weight(1f),font-2,lines=2)
                             }
                             Box(Modifier.padding(end=9.dp).size(32.dp).background(purple,CircleShape),contentAlignment=Alignment.Center) {
-                                Label(if(signals.isEmpty()||game.done)"≡" else "▶",size=15)
+                                Label(if(direct)"▶" else "≡",size=15)
                             }
                         }
                     }

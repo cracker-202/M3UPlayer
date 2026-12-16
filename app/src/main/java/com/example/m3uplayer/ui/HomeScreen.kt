@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -116,7 +115,10 @@ fun HomeScreen(
         Spacer(Modifier.height(16.dp))
 
         when {
-            !state.ready || state.loading -> CenteredLoading("Cargando canales…")
+            !state.ready || state.loading -> ChannelLoading(
+                iptv = allowPlaylistChange,
+                detail = if (allowPlaylistChange) state.playlists.firstOrNull { it.id == state.selectedPlaylist }?.name else null
+            )
             state.error != null -> ErrorState(state.error, onRefresh, onChangePlaylist, allowPlaylistChange)
             state.playlistUrl == null -> EmptyState(onChangePlaylist)
             visibleState.channels.isEmpty() -> Box(
@@ -380,17 +382,6 @@ private fun SearchResults(
                 onLongClick = { onToggleFavorite(channel) },
                 modifier = Modifier.fillMaxWidth(),
             )
-        }
-    }
-}
-
-@Composable
-private fun CenteredLoading(message: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(color = Accent)
-            Spacer(Modifier.height(16.dp))
-            Text(message, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
         }
     }
 }

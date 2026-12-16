@@ -606,6 +606,7 @@ fun App(vm: MainViewModel) {
         playback?.let { request ->
             PlayerScreen(
                 channels = request.channels,
+                fromIptv = cineSection == CineSection.IPTV,
                 startIndex = request.index,
 
                 onBack = {

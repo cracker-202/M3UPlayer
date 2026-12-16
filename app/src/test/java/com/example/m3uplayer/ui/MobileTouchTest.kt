@@ -18,6 +18,18 @@ import org.robolectric.annotation.LooperMode
 class MobileTouchTest {
     @get:Rule val ui=createComposeRule()
 
+    @Test fun loadingScreens() {
+        var iptv by mutableStateOf(false)
+        var playing by mutableStateOf(false)
+        ui.setContent { ChannelLoading(iptv, if(playing) "ESPN HD" else null, playing) }
+        ui.onNodeWithText("TV en vivo").assertIsDisplayed()
+        ui.onNodeWithText("Cargando canales…").assertIsDisplayed()
+        ui.runOnIdle { iptv=true }
+        ui.onNodeWithText("Listas IPTV").assertIsDisplayed()
+        ui.runOnIdle { playing=true }
+        ui.onNodeWithText("Conectando · ESPN HD").assertIsDisplayed()
+    }
+
     @Test fun mobileHeaderAndDayGestures() {
         var opening by mutableStateOf(false)
         var page by mutableIntStateOf(0)
