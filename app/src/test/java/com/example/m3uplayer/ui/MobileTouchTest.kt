@@ -18,6 +18,30 @@ import org.robolectric.annotation.LooperMode
 class MobileTouchTest {
     @get:Rule val ui=createComposeRule()
 
+    @Test fun loadingReplacesNavigationUntilContentOrError() {
+        var section by mutableStateOf(CineSection.MOVIES)
+        var state by mutableStateOf(UiState(ready=true, activated=true))
+        ui.setContent {
+            SectionGate(state, section, true, false) {
+                androidx.compose.material3.Text("Menú principal")
+            }
+        }
+        ui.onNodeWithText("Cargando catálogo…").assertIsDisplayed()
+        ui.onNodeWithText("Menú principal").assertDoesNotExist()
+        ui.runOnIdle { state=state.copy(catalogReady=true) }
+        ui.onNodeWithText("Menú principal").assertIsDisplayed()
+        ui.runOnIdle { section=CineSection.LIVE_TV; state=state.copy(liveLoading=true) }
+        ui.onNodeWithText("Cargando canales…").assertIsDisplayed()
+        ui.onNodeWithText("Menú principal").assertDoesNotExist()
+        ui.runOnIdle { section=CineSection.IPTV; state=state.copy(loading=true) }
+        ui.onNodeWithText("Cargando lista…").assertIsDisplayed()
+        ui.onNodeWithText("Menú principal").assertDoesNotExist()
+        ui.runOnIdle { state=state.copy(loading=false,error="Sin conexión") }
+        ui.onNodeWithText("Menú principal").assertIsDisplayed()
+        ui.runOnIdle { section=CineSection.MOVIES; state=state.copy(catalogReady=false,catalogError="Reintentar") }
+        ui.onNodeWithText("Menú principal").assertIsDisplayed()
+    }
+
     @Test fun panelStartupThenRetry() {
         var state by mutableStateOf(UiState(ready=true, activated=true))
         var live by mutableStateOf(false)

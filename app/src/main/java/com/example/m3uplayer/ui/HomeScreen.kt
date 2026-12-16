@@ -115,7 +115,7 @@ fun HomeScreen(
         Spacer(Modifier.height(16.dp))
 
         when {
-            !state.ready || state.loading ||
+            !state.ready || (state.loading && state.channels.isEmpty()) ||
                 (state.playlistUrl.isNullOrBlank() && state.error == null) -> ChannelLoading(
                 iptv = allowPlaylistChange,
                 detail = if (allowPlaylistChange) state.playlists.firstOrNull { it.id == state.selectedPlaylist }?.name else null

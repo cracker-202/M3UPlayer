@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.m3uplayer.ui.App
+import com.example.m3uplayer.ui.ChannelLoading
 import com.example.m3uplayer.ui.M3UTheme
 import com.example.m3uplayer.ui.MainViewModel
 import com.example.m3uplayer.ui.ActivationScreen
@@ -90,6 +91,8 @@ class MainActivity : ComponentActivity() {
 
                 if (status == "active") {
                     App(viewModel)
+                } else if (status == "checking") {
+                    ChannelLoading(false, catalog = true, status = "Verificando dispositivo")
                 } else {
                     ActivationScreen(
                         status = status,

@@ -20,11 +20,11 @@ import androidx.compose.ui.unit.sp
 import com.example.m3uplayer.R
 
 @Composable
-internal fun ChannelLoading(iptv:Boolean, detail:String?=null, connecting:Boolean=false) {
+internal fun ChannelLoading(iptv:Boolean, detail:String?=null, connecting:Boolean=false, catalog:Boolean=false, status:String?=null) {
     val glow=if(iptv) Color(0xff3c2b12) else Color(0xff301b56)
     val accent=if(iptv) Color(0xffffca55) else Color(0xffb694ff)
-    val title=if(iptv) "Listas IPTV" else "TV en vivo"
-    val message=if(connecting) "Conectando" else if(iptv) "Cargando lista" else "Cargando canales"
+    val title=if(catalog) "ZORRILLO TV" else if(iptv) "Listas IPTV" else "TV en vivo"
+    val message=status ?: if(catalog) "Cargando catálogo" else if(connecting) "Conectando" else if(iptv) "Cargando lista" else "Cargando canales"
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(glow,Color(0xff090a10)))),
         contentAlignment=Alignment.Center) {
         val compact=maxHeight<220.dp
@@ -43,5 +43,28 @@ internal fun ChannelLoading(iptv:Boolean, detail:String?=null, connecting:Boolea
             Text(if(subtitle==null) "$message…" else "$message · $subtitle",color=Color(0xffe5e2ec),
                 fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
+    }
+}
+
+/** Replace the entire navigation tree while the selected section has no data. */
+@Composable
+internal fun SectionGate(
+    state:UiState, section:CineSection, seriesReady:Boolean, bypass:Boolean,
+    content:@Composable ()->Unit
+) {
+    val catalogPending = !state.catalogReady && state.catalogError == null
+    when {
+        bypass -> content()
+        section==CineSection.LIVE_TV && state.liveChannels.isEmpty() &&
+            state.liveError==null && (state.liveLoading || state.livePlaylistUrl.isNullOrBlank()) ->
+            ChannelLoading(false)
+        section==CineSection.IPTV && state.channels.isEmpty() &&
+            state.error==null && (state.loading || state.playlistUrl.isNullOrBlank()) ->
+            ChannelLoading(true, state.playlists.firstOrNull {it.id==state.selectedPlaylist}?.name)
+        section==CineSection.SERIES && state.catalogReady && !seriesReady ->
+            ChannelLoading(false,catalog=true,status="Preparando series")
+        section in listOf(CineSection.MOVIES,CineSection.SERIES,CineSection.CONTINUE_WATCHING) && catalogPending ->
+            ChannelLoading(false,catalog=true,detail=state.catalogProgress.takeIf{it in 1..100}?.let{"$it%"})
+        else -> content()
     }
 }

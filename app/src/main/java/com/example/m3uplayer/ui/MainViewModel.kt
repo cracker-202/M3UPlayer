@@ -43,6 +43,7 @@ data class UiState(
 
     val movies: List<Channel> = emptyList(),
     val series: List<Channel> = emptyList(),
+    val catalogReady: Boolean = false,
     val catalogLoading: Boolean = false,
     val catalogUpdating: Boolean = false,
     val catalogProgress: Int = 0,
@@ -57,14 +58,7 @@ data class UiState(
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = Prefs(app)
-    private val catalogClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
-        .build()
-    private val catalogCache = CatalogCache(
-        app.applicationContext,
-        catalogClient
-    )
+    private val catalogCache = CatalogCache(app.applicationContext)
     private val repository = ChannelRepository(
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -190,7 +184,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
-        iniciarActualizacionAutomatica()
         viewModelScope.launch {
             prefs.favorites.collect { favs -> _ui.update { it.copy(favorites = favs) } }
         }
@@ -354,191 +347,88 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             getApplication<Application>()
         )
 
-    private fun iniciarActualizacionAutomatica() {
-        viewModelScope.launch {
-            _ui.first { it.ready && it.activated }
+    private var periodicCatalog: Job? = null
 
-            delay(5000)
-
+    fun startCatalog() {
+        if (!_ui.value.activated || periodicCatalog?.isActive == true) return
+        updateCatalog(automatic = true)
+        periodicCatalog = viewModelScope.launch {
             while (true) {
-                if (_ui.value.activated) {
-                    updateCatalog(automatic = true)
-                }
-
                 delay(30 * 60 * 1000L)
+                updateCatalog(automatic = true)
             }
         }
     }
 
-    fun updateCatalog() {
-        updateCatalog(automatic = false)
+    fun updateCatalog() = updateCatalog(automatic = false)
+
+    private suspend fun showInstalled(): Boolean {
+        val rows = catalogCache.readInstalled()
+        if (rows.isEmpty()) return false
+        val (movies, series) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            CatalogClassifier.classify(rows)
+        }
+        if (movies.isEmpty() && series.isEmpty()) return false
+        _ui.update { it.copy(movies = movies, series = series, catalogReady = true,
+            catalogLoading = false, catalogError = null) }
+        return true
     }
 
     private fun updateCatalog(automatic: Boolean) {
-        if (!_ui.value.activated ||
-            _ui.value.catalogUpdating) return
-
-        _ui.update {
-            it.copy(
-                catalogUpdating = true,
-                catalogProgress = 0,
-                catalogUpdateMessage = if (automatic) null else "Buscando actualizaciones..."
-            )
-        }
-
-        viewModelScope.launch {
+        if (!_ui.value.activated || catalogJob?.isActive == true) return
+        _ui.update { it.copy(catalogUpdating = true, catalogLoading = !it.catalogReady,
+            catalogProgress = 0, catalogError = null,
+            catalogUpdateMessage = if (automatic) null else "Buscando actualizaciones…") }
+        catalogJob = viewModelScope.launch {
             var temp: java.io.File? = null
-            var catalogChanged = false
-
             try {
-                catalogJob?.join()
-
+                if (!_ui.value.catalogReady) {
+                    try { showInstalled() }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Recover via authenticated download below. */ }
+                }
                 val manifest = catalogUpdater.check()
-
-                val installed = kotlinx.coroutines.withContext(
-                    kotlinx.coroutines.Dispatchers.IO
-                ) {
-                    catalogVersion.isInstalled(manifest)
-                }
-
-                if (installed) {
-                    catalogVersion.save(manifest)
-
-                    _ui.update {
-                        it.copy(
-                            catalogUpdateMessage =
-                                if (automatic) null else "Ya tienes el catalogo actualizado"
-                        )
+                val installed = _ui.value.catalogReady &&
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        catalogVersion.isInstalled(manifest)
                     }
-                } else {
-                    _ui.update {
-                        it.copy(
-                            catalogUpdateMessage =
-                                "Descargando catalogo..."
-                        )
+                if (!installed) {
+                    _ui.update { it.copy(catalogUpdateMessage = "Descargando catálogo…") }
+                    val downloaded = catalogUpdater.download(manifest) { progress ->
+                        _ui.update { it.copy(catalogProgress = progress) }
                     }
-
-                    val downloaded = catalogUpdater.download(
-                        manifest
-                    ) { progress ->
-                        _ui.update {
-                            it.copy(catalogProgress = progress)
-                        }
-                    }
-
                     temp = downloaded
-
                     catalogCache.installUpdate(downloaded)
-                    catalogChanged = true
-                    catalogVersion.save(manifest)
-
-                    _ui.update {
-                        it.copy(
-                            catalogUpdateMessage =
-                                "Catalogo descargado correctamente"
-                        )
-                    }
+                    check(showInstalled())
                 }
+                catalogVersion.save(manifest)
+                _ui.update { it.copy(catalogUpdateMessage = when {
+                    !installed -> "Catálogo descargado correctamente"
+                    automatic -> null
+                    else -> "Ya tienes el catálogo actualizado"
+                }) }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                _ui.update {
-                    it.copy(
-                        catalogUpdateMessage =
-                            "Error al actualizar: " +
-                            (e.message ?: "Error desconocido")
-                    )
-                }
+            } catch (_: Exception) {
+                _ui.update { it.copy(
+                    catalogError = if (it.catalogReady) null else "No se pudo cargar el catálogo. Pulsa Actualizar catálogo para reintentar.",
+                    catalogUpdateMessage = if (it.catalogReady) "No se pudo actualizar. Usando el catálogo guardado." else null
+                ) }
             } finally {
                 temp?.delete()
-
-                _ui.update {
-                    it.copy(catalogUpdating = false)
-                }
-            }
-
-            if (catalogChanged || !automatic) {
-                loadCatalog(
-                    com.example.m3uplayer.data.CatalogSource.URL
-                )
+                _ui.update { it.copy(catalogLoading = false, catalogUpdating = false) }
             }
         }
     }
-
 
     fun clearCatalog() {
+        periodicCatalog?.cancel()
+        periodicCatalog = null
         catalogJob?.cancel()
         catalogJob = null
-        _ui.update {
-            it.copy(
-                movies = emptyList(),
-                series = emptyList(),
-                catalogLoading = false,
-                catalogError = null
-            )
-        }
-    }
-
-    fun loadCatalog(source: String) {
-        if (_ui.value.catalogUpdating) return
-
-        if (!_ui.value.activated) return
-
-        catalogJob?.cancel()
-        catalogJob = viewModelScope.launch {
-            _ui.update {
-                it.copy(catalogLoading = true, catalogError = null)
-            }
-
-            try {
-                val catalog = catalogCache.load(source, preferCached = true)
-                val (movies, series) =
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        CatalogClassifier.classify(catalog)
-                    }
-
-                _ui.update {
-                    it.copy(
-
-                        movies = movies,
-                        series = series,
-                        catalogLoading = false
-                    )
-                }
-
-                if (catalogCache.needsRefresh()) {
-                    try {
-                        val updated = catalogCache.load(source)
-
-                        val (newMovies, newSeries) =
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                                CatalogClassifier.classify(updated)
-                            }
-
-                        _ui.update {
-                            it.copy(
-
-                                movies = newMovies,
-                                series = newSeries
-                            )
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        // Conservamos el catalogo anterior.
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _ui.update {
-                    it.copy(
-                        catalogLoading = false,
-                        catalogError = e.message ?: "Error al cargar catálogo"
-                    )
-                }
-            }
-        }
+        _ui.update { it.copy(movies = emptyList(), series = emptyList(), catalogReady = false,
+            catalogLoading = false, catalogUpdating = false, catalogUpdateMessage = null,
+            catalogError = null, catalogProgress = 0) }
     }
 
     fun setQuery(query: String) {

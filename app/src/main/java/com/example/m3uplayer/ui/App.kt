@@ -55,7 +55,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.m3uplayer.data.Channel
 import com.example.m3uplayer.data.SeriesOrganizer
 import com.example.m3uplayer.data.SeriesShow
-import com.example.m3uplayer.data.CatalogSource
 
 private data class PlaybackRequest(
     val channels: List<Channel>,
@@ -241,16 +240,17 @@ fun App(vm: MainViewModel) {
         }
     }
 
-    LaunchedEffect(state.activated, CatalogSource.URL) {
-        if (state.activated && CatalogSource.URL.isNotBlank()) {
-            vm.loadCatalog(CatalogSource.URL)
-        }
+    LaunchedEffect(state.activated) {
+        if (state.activated) vm.startCatalog()
     }
 
     Box(Modifier.fillMaxSize().background(Bg)) {
         // La pantalla principal se mantiene debajo del reproductor para conservar
         // la posición de desplazamiento y devolver el foco al volver.
-        if (state.activated) Column(
+        if (state.activated) SectionGate(
+            state, cineSection, cachedSeries != null, agenda || playback != null
+        ) {
+        Column(
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
@@ -514,7 +514,7 @@ fun App(vm: MainViewModel) {
                                     state.catalogLoading -> "Cargando catálogo..."
                                     state.catalogError != null -> state.catalogError
                                     state.query.isNotBlank() -> "No se encontraron resultados"
-                                    else -> "Preparando catálogo..."
+                                    else -> "Sin títulos disponibles en esta sección"
                                 } ?: "",
                                 color = TextPrimary,
                                 modifier = Modifier.padding(48.dp)
@@ -591,6 +591,8 @@ fun App(vm: MainViewModel) {
                 }
             }
         }
+
+        } // SectionGate
 
         selectedShow?.let { show ->
             if (playback == null && state.activated) {

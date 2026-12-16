@@ -25,28 +25,6 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Generate catalog configuration
-        env:
-          CATALOG_URL: "https://example.invalid/catalog.json"
-        run: |
-          python3 - <<'PYGEN'
-          import os
-          import json
-          from pathlib import Path
-
-          url = os.environ.get("CATALOG_URL", "")
-          if not url:
-              raise SystemExit("Falta ZORRILLO_CATALOG_URL")
-
-          path = Path("app/src/main/java/com/example/m3uplayer/data/CatalogSource.kt")
-          path.write_text(
-              "package com.example.m3uplayer.data\n"
-              "object CatalogSource {\n"
-              "    const val URL = " + json.dumps(url) + "\n"
-              "}\n"
-          )
-          PYGEN
-
       - name: Install native audio tools
         run: |
           sdkmanager "ndk;26.1.10909125" "cmake;3.22.1"
@@ -68,15 +46,15 @@ jobs:
         run: |
           set -eu
           APK=app/build/outputs/apk/debug/app-debug.apk
-          test "$(apkanalyzer manifest application-id "$APK")" = "com.example.m3uplayer.agenda113"
-          test "$(apkanalyzer manifest version-name "$APK")" = "11.3-prueba"
-          mv "$APK" "$(dirname "$APK")/Zorrillo-TV-11.3-Prueba.apk"
+          test "$(apkanalyzer manifest application-id "$APK")" = "com.example.m3uplayer.agenda114"
+          test "$(apkanalyzer manifest version-name "$APK")" = "11.4-prueba"
+          mv "$APK" "$(dirname "$APK")/Zorrillo-TV-11.4-Prueba.apk"
 
       - name: Upload Zorrillo TV APK
         uses: actions/upload-artifact@v4
         with:
-          name: Zorrillo-TV-11.3-Prueba
-          path: app/build/outputs/apk/debug/Zorrillo-TV-11.3-Prueba.apk
+          name: Zorrillo-TV-11.4-Prueba
+          path: app/build/outputs/apk/debug/Zorrillo-TV-11.4-Prueba.apk
           if-no-files-found: error
 
 
