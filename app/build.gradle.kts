@@ -13,7 +13,8 @@ android {
         minSdk = 22
         targetSdk = 34
         versionCode = 12
-        versionName = "10.1"
+        versionName = "10.1-astra-test"
+        applicationIdSuffix = ".astratest"
     }
 
     buildTypes {
