@@ -298,6 +298,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         selectIntegratedPlaylist(selected.id)
     }
 
+    internal suspend fun agendaChannels(url: String, force: Boolean): List<Channel> {
+        val state = _ui.value
+        if (!state.activated || state.playlists.none { it.enabled && it.url == url }) return emptyList()
+        return repository.load(url, forceRefresh = force)
+    }
+
     fun refresh() {
         if (!_ui.value.activated) return
         fetchLiveTv(liveTvSource, force = true)

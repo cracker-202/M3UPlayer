@@ -1,9 +1,9 @@
-name: Build Zorrillo TV Astra test
+name: Build Zorrillo TV V11 agenda test
 
 on:
   workflow_dispatch:
   push:
-    branches: [zorrillo-astra-test]
+    branches: [zorrillo-v11-agenda-test]
 
 permissions:
   contents: read
@@ -57,20 +57,25 @@ jobs:
       - name: Build Zorrillo TV
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon assembleDebug testDebugUnitTest --tests "*AgendaTest"
 
 
+      - name: Check ESPN scoreboard availability
+        continue-on-error: true
+        run: |
+          curl --max-time 15 -fsS 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=20250101&limit=100' | python3 -c 'import json,sys; e=json.load(sys.stdin)["events"]; assert e[0]["competitions"][0]["competitors"][0]["team"]'
       - name: Verify isolated test APK
         run: |
           set -eu
           APK=app/build/outputs/apk/debug/app-debug.apk
-          test "$(apkanalyzer manifest application-id "$APK")" = "com.example.m3uplayer.astratest"
-          test "$(apkanalyzer manifest version-name "$APK")" = "10.1-astra-test"
-          mv "$APK" "$(dirname "$APK")/Zorrillo-TV-Astra-Test.apk"
+          test "$(apkanalyzer manifest application-id "$APK")" = "com.example.m3uplayer.agendatest"
+          test "$(apkanalyzer manifest version-name "$APK")" = "11.0-agenda-test"
+          mv "$APK" "$(dirname "$APK")/Zorrillo-TV-Agenda-Test.apk"
 
       - name: Upload Zorrillo TV APK
         uses: actions/upload-artifact@v4
         with:
-          name: Zorrillo-TV-Astra-Test
-          path: app/build/outputs/apk/debug/Zorrillo-TV-Astra-Test.apk
+          name: Zorrillo-TV-Agenda-Test
+          path: app/build/outputs/apk/debug/Zorrillo-TV-Agenda-Test.apk
           if-no-files-found: error
+

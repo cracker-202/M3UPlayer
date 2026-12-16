@@ -76,6 +76,7 @@ fun App(vm: MainViewModel) {
     var restoreTick by remember { mutableIntStateOf(0) }
     var cineSection by remember { mutableStateOf(CineSection.MOVIES) }
 
+    var agenda by remember { mutableStateOf(false) }
     var focusedCinema by remember(cineSection, state.query) {
         mutableStateOf<Channel?>(null)
     }
@@ -137,7 +138,7 @@ fun App(vm: MainViewModel) {
     }
 
     androidx.activity.compose.BackHandler(
-        enabled = menuPrincipal
+        enabled = menuPrincipal && !agenda
     ) {
         val ahora = android.os.SystemClock.elapsedRealtime()
 
@@ -352,6 +353,7 @@ fun App(vm: MainViewModel) {
                     CineTabs(
                         selected = cineSection,
                         onSelect = {
+                            agenda = false
                             cineSection = it
                             vm.setQuery("")
                         },
@@ -450,7 +452,11 @@ fun App(vm: MainViewModel) {
             }
 
             Box(modifier = Modifier.weight(1f)) {
-                when (cineSection) {
+                if (agenda && cineSection == CineSection.LIVE_TV) {
+                    AgendaScreen(state, vm, playback != null, { agenda = false }) { channels, pos ->
+                        playback = PlaybackRequest(channels, pos)
+                    }
+                } else when (cineSection) {
                     CineSection.MOVIES,
                     CineSection.SERIES -> {
                         val allCatalog = if (cineSection == CineSection.MOVIES)
@@ -552,6 +558,7 @@ fun App(vm: MainViewModel) {
 
                     CineSection.LIVE_TV,
                     CineSection.IPTV -> HomeScreen(
+                        onAgenda = if (cineSection == CineSection.LIVE_TV) ({ agenda = true }) else null,
                         state = if (cineSection == CineSection.LIVE_TV) {
                             state.copy(
                                 channels = state.liveChannels,

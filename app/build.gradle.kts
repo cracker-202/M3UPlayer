@@ -12,9 +12,9 @@ android {
         applicationId = "com.example.m3uplayer"
         minSdk = 22
         targetSdk = 34
-        versionCode = 12
-        versionName = "10.1-astra-test"
-        applicationIdSuffix = ".astratest"
+        versionCode = 13
+        versionName = "11.0-agenda-test"
+        applicationIdSuffix = ".agendatest"
     }
 
     buildTypes {
@@ -48,6 +48,8 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     implementation(project(":audio-ffmpeg"))
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)

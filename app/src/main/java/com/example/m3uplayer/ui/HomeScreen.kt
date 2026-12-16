@@ -36,6 +36,7 @@ import com.example.m3uplayer.data.Channel
 
 @Composable
 fun HomeScreen(
+    onAgenda: (() -> Unit)? = null,
     state: UiState,
     restoreTick: Int,
     onPlay: (List<Channel>, Int) -> Unit,
@@ -58,9 +59,10 @@ fun HomeScreen(
         Modifier
             .fillMaxSize()
             .background(Bg)
-            .padding(horizontal = 48.dp, vertical = 27.dp)
+            .padding(horizontal = if (allowPlaylistChange) 48.dp else 16.dp, vertical = 12.dp)
     ) {
         Header(
+            onAgenda = onAgenda,
             hasPlaylist = state.playlistUrl != null,
             allowPlaylistChange = allowPlaylistChange,
             channelCount = state.channels.size,
@@ -132,6 +134,7 @@ fun HomeScreen(
 
 @Composable
 private fun Header(
+    onAgenda: (() -> Unit)?,
     catalogUpdating: Boolean,
     catalogProgress: Int,
 
@@ -145,7 +148,7 @@ private fun Header(
     adultsUnlocked: Boolean,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+        if (allowPlaylistChange) Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
@@ -174,6 +177,11 @@ private fun Header(
                     modifier = Modifier.padding(start = 18.dp, top = 4.dp),
                 )
             }
+        }
+        if (onAgenda != null) {
+            Spacer(Modifier.weight(1f))
+            Button(onClick = onAgenda) { Text("Agenda deportiva") }
+            Spacer(Modifier.width(8.dp))
         }
         Button(onClick = onRequestAdultPin) {
             Text(if (adultsUnlocked) "Adultos desbloqueados" else "Adultos · PIN")
