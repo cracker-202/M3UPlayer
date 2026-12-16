@@ -6,6 +6,13 @@ import org.json.JSONObject
 import com.example.m3uplayer.data.M3uParser
 
 class AgendaTest {
+    @Test fun touchDays() {
+        assertEquals(1,swipeDay(0,-70f,56f))
+        assertEquals(0,swipeDay(1,70f,56f))
+        assertEquals(3,swipeDay(3,-8f,56f))
+        assertEquals(0,swipeDay(0,100f,56f))
+        assertEquals(6,swipeDay(6,-100f,56f))
+    }
     @Test fun variants() {
         assertEquals(station("ESPN2"), station("MX | ESPN 2 FHD"))
         assertNotEquals(station("ESPN"),station("ESPN 2 HD"))

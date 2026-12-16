@@ -1,6 +1,9 @@
 package com.example.m3uplayer.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -38,7 +41,7 @@ private val dim=Color(0xffc1c1d0)
     val shape=RoundedCornerShape(14.dp)
     Row(mod.clip(shape).background(if(selected) purple else bg)
         .border(2.dp,if(active) yellow else Color.Transparent,shape)
-        .onFocusChanged {active=it.isFocused}.clickable(onClick=action),
+        .onFocusChanged {active=it.isFocused}.clickable(role=Role.Button, onClick=action),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center,content=content)
 }
 @Composable private fun Mark(url:String?,width:Int=32) {
@@ -46,6 +49,7 @@ private val dim=Color(0xffc1c1d0)
 }
 @Composable internal fun AgendaScreen(state:UiState,vm:MainViewModel,playing:Boolean,
                                       close:()->Unit,play:(List<Channel>,Int)->Unit) {
+    val tv = isTelevision()
     var day by remember {mutableIntStateOf(0)}
     var tick by remember {mutableIntStateOf(0)}
     var today by remember { mutableStateOf(agendaDate(System.currentTimeMillis(),"yyyyMMdd")) }
@@ -107,8 +111,8 @@ private val dim=Color(0xffc1c1d0)
     val options=remember(index,selected,matches) {
         (matches[selected?.id].orEmpty()+index).distinctBy{it.url}
     }
-    LaunchedEffect(showPicker,playing,options.isEmpty()) {
-        if(!playing) {
+    LaunchedEffect(tv,showPicker,playing,options.isEmpty()) {
+        if(tv && !playing) {
             withFrameNanos { }
             if(showPicker && options.isNotEmpty()) first.requestFocus()
             else tabs[day].requestFocus()
@@ -116,11 +120,12 @@ private val dim=Color(0xffc1c1d0)
     }
     val list=rememberLazyListState()
     LaunchedEffect(key){list.scrollToItem(0)}
-    BoxWithConstraints(Modifier.fillMaxSize().background(ink)) {
+    val swipe = if (tv || playing || showPicker) Modifier else Modifier.agendaDaySwipe(day) { day=it }
+    BoxWithConstraints(Modifier.fillMaxSize().background(ink).then(swipe)) {
         val small=maxHeight<350.dp || maxWidth<760.dp
         val font=if(small) 12 else 15
         Column(Modifier.fillMaxSize().padding(horizontal=if(small) 14.dp else 36.dp)) {
-            Row(Modifier.fillMaxWidth().height(if(small) 57.dp else 87.dp),verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(if(!tv && small) 48.dp else if(small) 57.dp else 87.dp),verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Box(Modifier.width(5.dp).height(24.dp).background(purple,CircleShape))
@@ -129,20 +134,20 @@ private val dim=Color(0xffc1c1d0)
                     Label("POWERED BY: skunk sv.",Modifier.padding(start=12.dp),font-2,yellow)
                 }
                 Image(painterResource(R.drawable.agenda_banner),"Agenda deportiva",Modifier.weight(2.1f).fillMaxHeight())
-                Tile(Modifier.weight(1f).height(40.dp),action={
+                Tile(Modifier.weight(1f).height(if(tv) 40.dp else 48.dp),action={
                     if(showPicker){all=false;selected=null}else close()
                 }) { Label(if(showPicker) "‹  Agenda" else "‹  TV en vivo",size=font) }
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 dates.forEachIndexed { n,t ->
                     val date=agendaDate(t,"EEE d MMM").replace(".","").replaceFirstChar{it.uppercase()}
-                    Tile(Modifier.weight(1f).height(if(small) 39.dp else 49.dp).focusRequester(tabs[n]),day==n,
+                    Tile(Modifier.weight(1f).height(if(!tv) 48.dp else if(small) 39.dp else 49.dp).focusRequester(tabs[n]),day==n,
                         action={day=n;selected=null;all=false}) {
                         Label(when(n){0->"Hoy\n"+date;1->"Mañana\n"+date;else->date},size=font-1,lines=2)
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().height(39.dp),verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(if(tv) 39.dp else 48.dp),verticalAlignment=Alignment.CenterVertically) {
                 val info=selected?.let { it.home+" vs "+it.away+"  ·  "+it.networks.joinToString(" / ").ifBlank{"Sin señal anunciada"} }
                     ?: if(all) "Canales deportivos" else when {
                         fetching -> "Actualizando partidos…"
@@ -151,10 +156,10 @@ private val dim=Color(0xffc1c1d0)
                         else -> "Hora local  ·  ESPN"
                     }
                 Label(info,Modifier.weight(1f),font-2,dim)
-                Tile(Modifier.height(32.dp).padding(horizontal=5.dp),action={selected=null;all=true}) {
+                Tile(Modifier.height(if(tv) 32.dp else 48.dp).padding(horizontal=5.dp),action={selected=null;all=true}) {
                     Label("  "+index.size+" señales"+(if(indexing) "…" else if(lost>0) " · parcial" else "")+"  ",size=font-1)
                 }
-                Tile(Modifier.height(32.dp),action={tick++;vm.refresh()}) { Label("  ↻ Actualizar  ",size=font-1) }
+                Tile(Modifier.height(if(tv) 32.dp else 48.dp),action={tick++;vm.refresh()}) { Label("  ↻ Actualizar  ",size=font-1) }
             }
             if(showPicker) {
                 if(options.isEmpty()) Label(if(indexing)"Leyendo listas…" else "Sin canales deportivos en las listas habilitadas.",Modifier.fillMaxWidth())
@@ -216,4 +221,22 @@ private val dim=Color(0xffc1c1d0)
             }
         }
     }
+}
+
+
+internal fun swipeDay(day:Int, delta:Float, threshold:Float):Int = when {
+    delta <= -threshold -> (day+1).coerceAtMost(6)
+    delta >= threshold -> (day-1).coerceAtLeast(0)
+    else -> day
+}
+
+internal fun Modifier.agendaDaySwipe(day:Int, onDay:(Int)->Unit) = pointerInput(day) {
+    val threshold=56.dp.toPx()
+    var distance=0f
+    detectHorizontalDragGestures(
+        onDragStart={distance=0f},
+        onDragCancel={distance=0f},
+        onDragEnd={onDay(swipeDay(day,distance,threshold))},
+        onHorizontalDrag={change,dx -> change.consume(); distance+=dx}
+    )
 }

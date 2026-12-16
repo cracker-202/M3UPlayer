@@ -41,7 +41,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import androidx.compose.runtime.Composable
@@ -660,14 +659,14 @@ fun App(vm: MainViewModel) {
                 Column(
                     Modifier.padding(horizontal = 16.dp).widthIn(max = 600.dp).fillMaxWidth()
                         .background(SurfaceDark, RoundedCornerShape(20.dp))
-                        .padding(32.dp)
+                        .padding(if (isTelevision()) 32.dp else 12.dp)
                 ) {
                     Text("Seleccionar lista", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                     Spacer(Modifier.height(16.dp))
                     Text("Elige la lista que quieres ver.", color = TextSecondary)
                     Spacer(Modifier.height(20.dp))
                     Column(
-                        Modifier.heightIn(max = 300.dp)
+                        Modifier.weight(1f, fill = false).heightIn(max = 300.dp)
                             .verticalScroll(rememberScrollState())
                     ) {
                         if (state.playlists.isEmpty()) {
@@ -678,7 +677,7 @@ fun App(vm: MainViewModel) {
                         }
 
                         state.playlists.forEachIndexed { index, list ->
-                            Button(
+                            AdaptiveButton(
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     showPlaylistDialog = false
@@ -697,7 +696,7 @@ fun App(vm: MainViewModel) {
                         }
                     }
 
-                    Button(onClick = { showPlaylistDialog = false }) { Text("Cancelar") }
+                    AdaptiveButton(onClick = { showPlaylistDialog = false }) { Text("Cancelar") }
                 }
             }
         }
@@ -731,6 +730,7 @@ fun App(vm: MainViewModel) {
                 onDismiss = { showSearchDialog = false },
                 onSearch = { query ->
                     showSearchDialog = false
+                    agenda = false
                     vm.setQuery(query)
                 },
             )

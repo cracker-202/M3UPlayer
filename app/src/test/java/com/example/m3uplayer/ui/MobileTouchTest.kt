@@ -1,0 +1,45 @@
+package com.example.m3uplayer.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import org.junit.*
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[34], qualifiers="w800dp-h360dp-land")
+@LooperMode(LooperMode.Mode.PAUSED)
+class MobileTouchTest {
+    @get:Rule val ui=createComposeRule()
+
+    @Test fun mobileHeaderAndDayGestures() {
+        var opening by mutableStateOf(false)
+        var page by mutableIntStateOf(0)
+        var action=""
+        ui.setContent {
+            if (!opening) HomeScreen(
+                onAgenda={opening=true},
+                state=UiState(playlistUrl="https://example.invalid"),
+                restoreTick=0, onPlay={_,_->}, onToggleFavorite={}, onSearch={action="search"},
+                onClearSearch={}, onChangePlaylist={}, onRefresh={action="refresh"},
+                adultsUnlocked=false, onRequestAdultPin={action="pin"}, allowPlaylistChange=false
+            ) else Box(Modifier.fillMaxSize().agendaDaySwipe(page){page=it})
+        }
+        for((label,key) in listOf("Buscar" to "search","Actualizar" to "refresh","Adultos · PIN" to "pin")) {
+            ui.onNodeWithText(label).performScrollTo().performTouchInput { click() }
+            ui.runOnIdle { Assert.assertEquals(key,action) }
+        }
+        ui.onNodeWithText("Agenda deportiva").performScrollTo().performTouchInput {click()}
+        ui.runOnIdle { Assert.assertTrue(opening) }
+        ui.onRoot().performTouchInput { swipeLeft() }
+        ui.runOnIdle { Assert.assertEquals(1,page) }
+        ui.onRoot().performTouchInput { swipeRight() }
+        ui.runOnIdle { Assert.assertEquals(0,page) }
+    }
+}

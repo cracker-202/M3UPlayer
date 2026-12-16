@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -99,6 +100,7 @@ fun PlayerScreen(
     onBack: () -> Unit,
     onWatched: (Channel) -> Unit,
 ) {
+    val television = isTelevision()
     val context = LocalContext.current
     var index by remember { mutableIntStateOf(startIndex.coerceIn(0, channels.lastIndex)) }
     val channel = channels[index]
@@ -126,6 +128,7 @@ fun PlayerScreen(
 
     var buffering by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var vodControls by remember { mutableStateOf(false) }
     var infoTick by remember { mutableIntStateOf(0) }
     var infoVisible by remember { mutableStateOf(true) }
     var userPaused by remember { mutableStateOf(false) }
@@ -593,6 +596,11 @@ fun PlayerScreen(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     this.player = exo
+                    if (!television) {
+                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+                            vodControls = visibility == android.view.View.VISIBLE
+                        })
+                    }
                     useController = isVod
                     controllerShowTimeoutMs = 5000
                     controllerAutoShow = true
@@ -814,7 +822,7 @@ fun PlayerScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Usa arriba o abajo para cambiar de canal, o Atrás para volver.",
+                    if (television) "Usa arriba o abajo para cambiar de canal, o Atrás para volver." else "Toca la pantalla para ver los controles.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = TextSecondary,
                     textAlign = TextAlign.Center,
@@ -868,10 +876,44 @@ fun PlayerScreen(
                         color = Color.White,
                     )
                     Text(
-                        "Arriba / Abajo: cambiar canal",
+                        if (television) "Arriba / Abajo: cambiar canal" else "Toca para ocultar",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                     )
+                }
+            }
+        }
+
+        if (!television && isVod && (vodControls || errorMessage != null)) {
+            AdaptiveButton(
+                modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                onClick = { saveProgress(); onBack() }
+            ) { Text("‹ Volver") }
+        }
+        if (!television && !isVod) {
+            Box(Modifier.fillMaxSize().clickable(
+                onClickLabel = if (infoVisible) "Ocultar controles" else "Mostrar controles"
+            ) {
+                if (infoVisible) infoVisible = false else infoTick++
+            })
+            if (infoVisible || errorMessage != null) {
+                Row(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    AdaptiveButton(onClick = onBack) { Text("‹ Volver") }
+                    Spacer(Modifier.weight(1f))
+                    if (channels.size > 1) {
+                        AdaptiveButton(onClick = { index = (index + channels.size - 1) % channels.size }) { Text("Anterior") }
+                    }
+                    AdaptiveButton(onClick = {
+                        if (exo.playWhenReady) { exo.pause(); userPaused = true }
+                        else { exo.play(); userPaused = false }
+                        infoTick++
+                    }) { Text(if (userPaused) "Reanudar" else "Pausar") }
+                    if (channels.size > 1) {
+                        AdaptiveButton(onClick = { index = (index + 1) % channels.size }) { Text("Siguiente") }
+                    }
                 }
             }
         }

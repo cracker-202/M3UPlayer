@@ -314,7 +314,8 @@ fun PinDialog(
         Column(
             Modifier.padding(horizontal = 16.dp).widthIn(max = 520.dp).fillMaxWidth()
                 .background(SurfaceDark, RoundedCornerShape(20.dp))
-                .padding(32.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(if (isTelevision()) 32.dp else 12.dp)
         ) {
             Text(title, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
             Spacer(Modifier.height(8.dp))
@@ -336,3 +337,4 @@ fun PinDialog(
         }
     }
 }
+

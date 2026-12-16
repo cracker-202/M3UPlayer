@@ -12,9 +12,9 @@ android {
         applicationId = "com.example.m3uplayer"
         minSdk = 22
         targetSdk = 34
-        versionCode = 13
-        versionName = "11.0-agenda-test"
-        applicationIdSuffix = ".agendatest"
+        versionCode = 14
+        versionName = "11.1-agenda-touch"
+        applicationIdSuffix = ".agendatouch"
     }
 
     buildTypes {
@@ -36,6 +36,8 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions { unitTests.isIncludeAndroidResources = true }
+
     buildFeatures {
         compose = true
     }
@@ -53,6 +55,10 @@ dependencies {
     implementation(project(":audio-ffmpeg"))
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     // Base de Android y Compose
     implementation("androidx.core:core-ktx:1.13.1")

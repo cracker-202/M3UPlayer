@@ -3,6 +3,8 @@ package com.example.m3uplayer.ui
 import com.example.m3uplayer.data.SmartSearch
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.example.m3uplayer.data.Channel
@@ -147,6 +148,38 @@ private fun Header(
     onRequestAdultPin: () -> Unit,
     adultsUnlocked: Boolean,
 ) {
+    if (!isTelevision()) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onAgenda != null) {
+                androidx.compose.material3.Button(
+                    onClick = onAgenda,
+                    modifier = Modifier.height(48.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = androidx.compose.ui.graphics.Color(0xff7137ce)
+                    )
+                ) { androidx.compose.material3.Text("Agenda deportiva") }
+            }
+            if (allowPlaylistChange) {
+                AdaptiveButton(onClick = onChangePlaylist) {
+                    Text(if (hasPlaylist) "Cambiar lista" else "Añadir lista")
+                }
+            }
+            if (hasPlaylist) {
+                AdaptiveButton(onClick = onSearch) { Text("Buscar") }
+                AdaptiveButton(onClick = onRefresh, enabled = allowPlaylistChange || !catalogUpdating) {
+                    Text(if (catalogUpdating) "Actualizando $catalogProgress%" else "Actualizar")
+                }
+            }
+            AdaptiveButton(onClick = onRequestAdultPin) {
+                Text(if (adultsUnlocked) "Adultos desbloqueados" else "Adultos · PIN")
+            }
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (allowPlaylistChange) Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -180,47 +213,27 @@ private fun Header(
         }
         if (onAgenda != null) {
             Spacer(Modifier.weight(1f))
-            Button(onClick = onAgenda) { Text("Agenda deportiva") }
+            AdaptiveButton(onClick = onAgenda) { Text("Agenda deportiva") }
             Spacer(Modifier.width(8.dp))
         }
-        Button(onClick = onRequestAdultPin) {
+        AdaptiveButton(onClick = onRequestAdultPin) {
             Text(if (adultsUnlocked) "Adultos desbloqueados" else "Adultos · PIN")
         }
         Spacer(Modifier.width(12.dp))
         if (hasPlaylist) {
-            Button(onClick = onSearch) { Text("Buscar") }
+            AdaptiveButton(onClick = onSearch) { Text("Buscar") }
             Spacer(Modifier.width(12.dp))
-            if (isTelevision()) {
-                Button(
-                onClick = onRefresh,
-                enabled = allowPlaylistChange || !catalogUpdating
-            ) {
-                Text(
-                    when {
-                        allowPlaylistChange -> "Actualizar"
-                        catalogUpdating -> "Actualizando $catalogProgress%"
-                        else -> "Actualizar canales"
-                    }
-                )
-            }
-            } else {
-                androidx.compose.material3.Button(
-                onClick = onRefresh,
-                enabled = allowPlaylistChange || !catalogUpdating
-            ) {
-                Text(
-                    when {
-                        allowPlaylistChange -> "Actualizar"
-                        catalogUpdating -> "Actualizando $catalogProgress%"
-                        else -> "Actualizar canales"
-                    }
-                )
-            }
+            AdaptiveButton(onClick = onRefresh, enabled = allowPlaylistChange || !catalogUpdating) {
+                Text(when {
+                    allowPlaylistChange -> "Actualizar"
+                    catalogUpdating -> "Actualizando $catalogProgress%"
+                    else -> "Actualizar canales"
+                })
             }
             Spacer(Modifier.width(12.dp))
         }
         if (allowPlaylistChange) {
-            Button(onClick = onChangePlaylist) {
+            AdaptiveButton(onClick = onChangePlaylist) {
                 Text(if (hasPlaylist) "Cambiar lista" else "Añadir lista")
             }
         }
@@ -335,7 +348,7 @@ private fun SearchResults(
             color = TextPrimary,
             modifier = Modifier.weight(1f),
         )
-        Button(onClick = onClearSearch) { Text("Limpiar búsqueda") }
+        AdaptiveButton(onClick = onClearSearch) { Text("Limpiar búsqueda") }
     }
     Spacer(Modifier.height(8.dp))
 
@@ -398,7 +411,7 @@ private fun EmptyState(onAddPlaylist: () -> Unit) {
                 color = TextSecondary,
             )
             Spacer(Modifier.height(24.dp))
-            Button(onClick = onAddPlaylist) { Text("Añadir lista") }
+            AdaptiveButton(onClick = onAddPlaylist) { Text("Añadir lista") }
         }
     }
 }
@@ -416,9 +429,9 @@ private fun ErrorState(message: String, onRetry: () -> Unit, onChangePlaylist: (
             Text(message, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
             Spacer(Modifier.height(24.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onRetry) { Text("Reintentar") }
+                AdaptiveButton(onClick = onRetry) { Text("Reintentar") }
                 if (allowPlaylistChange) {
-                    Button(onClick = onChangePlaylist) { Text("Cambiar lista") }
+                    AdaptiveButton(onClick = onChangePlaylist) { Text("Cambiar lista") }
                 }
             }
         }

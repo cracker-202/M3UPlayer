@@ -57,7 +57,7 @@ jobs:
       - name: Build Zorrillo TV
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon assembleDebug testDebugUnitTest --tests "*AgendaTest"
+          ./gradlew --no-daemon assembleDebug  :app:testDebugUnitTest --tests "*.AgendaTest"
 
 
       - name: Check ESPN scoreboard availability
@@ -68,14 +68,17 @@ jobs:
         run: |
           set -eu
           APK=app/build/outputs/apk/debug/app-debug.apk
-          test "$(apkanalyzer manifest application-id "$APK")" = "com.example.m3uplayer.agendatest"
-          test "$(apkanalyzer manifest version-name "$APK")" = "11.0-agenda-test"
-          mv "$APK" "$(dirname "$APK")/Zorrillo-TV-Agenda-Test.apk"
+          test "$(apkanalyzer manifest application-id "$APK")" = "com.example.m3uplayer.agendatouch"
+          test "$(apkanalyzer manifest version-name "$APK")" = "11.1-agenda-touch"
+          mv "$APK" "$(dirname "$APK")/Zorrillo-TV-Agenda-Tactil.apk"
 
       - name: Upload Zorrillo TV APK
         uses: actions/upload-artifact@v4
         with:
-          name: Zorrillo-TV-Agenda-Test
-          path: app/build/outputs/apk/debug/Zorrillo-TV-Agenda-Test.apk
+          name: Zorrillo-TV-Agenda-Tactil
+          path: app/build/outputs/apk/debug/Zorrillo-TV-Agenda-Tactil.apk
           if-no-files-found: error
 
+
+      - name: Simulate Android touchscreen
+        run: ./gradlew --no-daemon :app:testDebugUnitTest --tests "*.MobileTouchTest"

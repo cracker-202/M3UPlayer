@@ -22,6 +22,7 @@ fun SeriesEpisodes(
     onDismiss: () -> Unit,
     onPlay: (List<Channel>, Int) -> Unit
 ) {
+    val tv = isTelevision()
     val seasons = remember(show) {
         show.episodes.map { it.season }.distinct().sorted()
     }
@@ -44,20 +45,22 @@ fun SeriesEpisodes(
     ) {
         Column(
             modifier = Modifier
-                .padding(16.dp)
+                .padding(if(tv) 16.dp else 4.dp)
                 .widthIn(max = 850.dp)
                 .fillMaxWidth()
-                .fillMaxHeight(0.85f)
+                .fillMaxHeight(if(tv) 0.85f else 0.98f)
                 .background(
                     SurfaceDark,
                     RoundedCornerShape(20.dp)
                 )
-                .padding(20.dp)
+                .padding(if(tv) 20.dp else 8.dp)
         ) {
             Text(
                 text = show.name,
                 color = Gold,
-                style = MaterialTheme.typography.headlineSmall
+                maxLines = if(tv) 3 else 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                style = if(tv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium
             )
 
             Spacer(Modifier.height(8.dp))
@@ -67,7 +70,7 @@ fun SeriesEpisodes(
                 color = TextSecondary
             )
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(if(tv) 16.dp else 4.dp))
 
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -88,7 +91,7 @@ fun SeriesEpisodes(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(if(tv) 16.dp else 4.dp))
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
@@ -114,7 +117,7 @@ fun SeriesEpisodes(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(if(tv) 12.dp else 4.dp))
 
             AdaptiveButton(onClick = onDismiss) {
                 Text("Volver")
@@ -122,3 +125,4 @@ fun SeriesEpisodes(
         }
     }
 }
+
