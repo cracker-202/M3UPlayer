@@ -300,7 +300,7 @@ internal fun fixtureMatches(game:Fixture, channels:Map<String,List<Channel>>):Li
             val rank=when {
                 target==null -> 1
                 country==target -> 0
-                country==null || country=="Latinoamérica" -> 2
+                country==null -> 2
                 else -> continue
             }
             priorities[ch]=minOf(rank,priorities[ch]?:Int.MAX_VALUE)
@@ -309,8 +309,41 @@ internal fun fixtureMatches(game:Fixture, channels:Map<String,List<Channel>>):Li
     return priorities.keys.sortedBy { priorities[it] }.distinctBy{it.url}
 }
 private val sports=Regex("GOLF|PGA TOUR|UFC|MMA|FIGHT|COMBATE|FS1|FS2|DEPORT|SPORT|FUTBOL|FÚTBOL|ESPN|TUDN|DAZN|LALIGA|LA LIGA|DSports|NFL|NBA|MLB|TNT SPORTS|GOL TV|F1 TV|BEIN|TYC|UNIVISION|TELEMUNDO|UNIMAS|AZTECA 7|CANAL 5|FOX|^ABC$|^CBS$|^NBC$|^TNT$",RegexOption.IGNORE_CASE)
-internal fun sportsOnly(rows:List<Channel>)=rows.filter {
-    !isAdultChannel(it) && (sports.containsMatchIn(it.name)||sports.containsMatchIn(it.group))
+private fun isSportsChannel(ch:Channel) = sports.containsMatchIn(ch.name) || sports.containsMatchIn(ch.group)
+internal fun sportsOnly(rows:List<Channel>)=rows.filter { !isAdultChannel(it) && isSportsChannel(it) }
+
+// Manual search has its own scope. An empty broadcaster match must stay empty.
+internal class AgendaChannels(
+    val channels:List<Channel> = emptyList(),
+    val sources:Map<String,String> = emptyMap()
+) {
+    val sporting=rankSports(channels.filter(::isSportsChannel))
+    val stations=sporting.groupBy { station(it.name) }
+
+    fun search(query:String):List<Channel> {
+        val text=query.trim()
+        if(text.isEmpty()) return emptyList()
+        val lookup=station(text)
+        return channels.filter { ch ->
+            ch.name.contains(text,true) || ch.group.contains(text,true) ||
+                sources[ch.url].orEmpty().contains(text,true) ||
+                channelRegion(ch).orEmpty().contains(text,true) ||
+                (lookup.isNotBlank() && station(ch.name).contains(lookup))
+        }
+    }
+
+    class Builder {
+        private val rows=mutableListOf<Channel>()
+        private val labels=mutableMapOf<String,String>()
+        fun add(list:List<Channel>,label:String) {
+            for(ch in list) {
+                if(ch.url in labels || isAdultChannel(ch)) continue
+                labels[ch.url]=label
+                rows.add(ch)
+            }
+        }
+        fun snapshot()=AgendaChannels(rows.toList(),labels.toMap())
+    }
 }
 private val preferred=Regex("LAT|ESP[AÑ]|MEX|\\bMX\\b|DEPORTES")
 internal fun rankSports(rows:List<Channel>)=rows.distinctBy{it.url}.sortedByDescending {

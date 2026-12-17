@@ -33,6 +33,13 @@ class AgendaUiTest {
     private val ch=Channel("a","TUDN","https://example.invalid/one",null,"Deportes")
     private val event=Fixture("one",0,"Liga MX","","América","Chivas","","",true,false,
         "2 – 1",listOf("TUDN"),Sport.SOCCER,"67′")
+    private val pacers=event.copy(id="pacers",league="NBA",sport=Sport.NBA,home="Pacers",away="Warriors",
+        networks=listOf("DAZN IND US"),clock="C2 02:10",score="54 – 47")
+    private val unrelated=listOf(
+        ch.copy(name="beIN SPORTS XTRA en Español (1080p)"),
+        Channel("e","ESPN 2 Latin America Colombia (1080p)","https://example.invalid/espn",null,"Deportes"),
+        Channel("p","DAZN 1 España","https://example.invalid/es",null,"Deportes"),
+        Channel("n","Canal Regional","https://example.invalid/general",null,"Locales"))
     private val games=listOf(event,
         event.copy(id="two",league="LaLiga",home="Real Madrid",away="Barcelona",
             score="1 – 1",clock="54′",networks=listOf("ESPN")),
@@ -166,5 +173,85 @@ class AgendaUiTest {
         tag("update").performClick()
         tag("live-count").assertTextEquals("4")
         tag("event-one").assertIsDisplayed()
+    }
+
+    @Test fun missingSignalOnTvFocusesSearchInsteadOfAChannel() {
+        schedule=Schedule(listOf(pacers),0)
+        state=state.copy(liveChannels=unrelated)
+        mount(true)
+        ui.waitUntil(5000) {ui.onAllNodesWithText("3 señales").fetchSemanticsNodes().isNotEmpty()}
+        tag("event-pacers").performSemanticsAction(SemanticsActions.RequestFocus)
+        tag("event-pacers").performKeyInput {pressKey(Key.DirectionCenter)}
+        ui.onNodeWithText("Sin señal coincidente").assertIsDisplayed()
+        ui.onNodeWithText("Señal anunciada · DAZN IND US").assertIsDisplayed()
+        tag("channel-0").assertDoesNotExist()
+        tag("manual-search").assertIsFocused()
+        save("pacers-tv")
+        tag("manual-search").performKeyInput {pressKey(Key.DirectionCenter)}
+        ui.onNodeWithText("Búsqueda inteligente").assertExists()
+        ui.runOnIdle {assertEquals("",played)}
+    }
+
+    @Test @Config(qualifiers="w800dp-h360dp-land-xhdpi")
+    fun manualSearchIsExplicitAndClearingRestoresTheEmptyMatch() {
+        schedule=Schedule(listOf(pacers),0)
+        state=state.copy(liveChannels=unrelated)
+        mount(false)
+        tap("sport-NBA")
+        tap("event-pacers")
+        ui.waitUntil(5000) {ui.onAllNodesWithTag("manual-search").fetchSemanticsNodes().isNotEmpty()}
+        tag("channel-0").assertDoesNotExist()
+        save("pacers-phone")
+        tap("manual-search")
+        val field=ui.onNode(hasSetTextAction())
+        field.performTextInput("Regional")
+        field.performImeAction()
+        ui.waitUntil(5000) {ui.onAllNodesWithTag("channel-0").fetchSemanticsNodes().isNotEmpty()}
+        ui.onNodeWithText("Canal Regional").assertIsDisplayed()
+        tag("channel-1").assertDoesNotExist()
+        tap("clear-query")
+        tag("channel-0").assertDoesNotExist()
+        tag("manual-search").assertIsDisplayed()
+        tap("agenda-back")
+        tag("sport-NBA").assertIsSelected()
+        tap("signals")
+        tag("channel-0").assertIsDisplayed()
+        ui.runOnIdle {assertEquals("",played)}
+    }
+
+    @Test @Config(qualifiers="w800dp-h360dp-land-xhdpi")
+    fun delayedSourceDoesNotShowFalseMissAndLateMatchIsTheOnlyOption() {
+        schedule=Schedule(listOf(pacers),0)
+        state=state.copy(liveLoading=true,liveChannels=unrelated)
+        mount(false)
+        tap("event-pacers")
+        ui.onNodeWithText("Leyendo listas…").assertIsDisplayed()
+        tag("missing-signal").assertDoesNotExist()
+        tag("channel-0").assertDoesNotExist()
+        ui.runOnIdle { state=state.copy(liveLoading=false) }
+        ui.waitUntil(5000) {ui.onAllNodesWithTag("manual-search").fetchSemanticsNodes().isNotEmpty()}
+        val exact=ch.copy(name="DAZN IND US FHD",url="https://example.invalid/correct")
+        ui.runOnIdle { state=state.copy(liveChannels=unrelated+exact) }
+        ui.waitUntil(5000) {ui.onAllNodesWithTag("channel-0").fetchSemanticsNodes().isNotEmpty()}
+        tag("manual-search").assertDoesNotExist()
+        tag("channel-1").assertDoesNotExist()
+        ui.onNodeWithText(exact.name).assertIsDisplayed()
+        tap("channel-0")
+        ui.runOnIdle {assertEquals(exact.url,played)}
+    }
+
+    @Test @Config(qualifiers="w800dp-h360dp-land-xhdpi")
+    fun refreshedListingReplacesTheOldBroadcasterInsideThePicker() {
+        schedule=Schedule(listOf(pacers.copy(networks=emptyList())),0)
+        mount(false)
+        tap("event-pacers")
+        ui.waitUntil(5000) {ui.onAllNodesWithTag("manual-search").fetchSemanticsNodes().isNotEmpty()}
+        tag("channel-0").assertDoesNotExist()
+        ui.onNodeWithText("La agenda no indica qué canal transmite este evento.").assertIsDisplayed()
+        schedule=Schedule(listOf(pacers.copy(networks=listOf("TUDN"))),0)
+        ui.onNodeWithText("Actualizar",substring=true).performClick()
+        ui.waitUntil(5000) {ui.onAllNodesWithTag("channel-0").fetchSemanticsNodes().isNotEmpty()}
+        tag("manual-search").assertDoesNotExist()
+        ui.onNodeWithText("TUDN").assertIsDisplayed()
     }
 }

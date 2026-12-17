@@ -10,6 +10,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
@@ -61,6 +63,38 @@ internal val AgendaDim=Color(0xffc3cde4)
 
 @Composable internal fun AgendaMark(url:String?,width:Int=30) {
     if(!url.isNullOrBlank()) AsyncImage(model=url,contentDescription=null,modifier=Modifier.size(width.dp))
+}
+
+@Composable internal fun NoMatchingSignal(
+    mod:Modifier, fixture:Fixture, partial:Boolean, font:Int,
+    requester:FocusRequester, search:()->Unit
+) {
+    val networks=fixture.networks.joinToString(" / ")
+    BoxWithConstraints(mod,contentAlignment=Alignment.Center) {
+        val compact=maxHeight<135.dp
+        val gap=if(compact) 4.dp else 10.dp
+        Column(Modifier.fillMaxWidth(0.94f).verticalScroll(rememberScrollState()),
+            horizontalAlignment=Alignment.CenterHorizontally) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                AgendaLabel("⚠",Modifier.padding(end=8.dp),font+5,AgendaGold)
+                AgendaLabel(if(partial) "Búsqueda incompleta" else "Sin señal coincidente",
+                    Modifier.testTag("missing-signal"),font+3,strong=true)
+            }
+            Spacer(Modifier.height(gap))
+            val detail=when {
+                partial -> "No se pudieron revisar todas las listas. Podés volver a actualizar."
+                networks.isBlank() -> "La agenda no indica qué canal transmite este evento."
+                else -> "Señal anunciada · $networks"
+            }
+            AgendaLabel(detail,size=font,tint=AgendaDim,lines=2)
+            Spacer(Modifier.height(gap))
+            AgendaTile(Modifier.height(if(compact) 42.dp else 48.dp).widthIn(min=246.dp)
+                .focusRequester(requester).testTag("manual-search"),bg=purple,action=search) {
+                AgendaLabel("🔍",Modifier.padding(start=16.dp,end=7.dp),font+1)
+                AgendaLabel("Buscar en todos los canales",Modifier.padding(end=16.dp),font,strong=true)
+            }
+        }
+    }
 }
 
 @Composable private fun LiveDot(pulse:Boolean) {
@@ -269,8 +303,8 @@ internal val AgendaDim=Color(0xffc3cde4)
             AgendaLabel(label,Modifier.weight(1f),font-1,lines=2,strong=true)
         }
         Box(Modifier.padding(end=8.dp).size(if(small) 26.dp else 35.dp)
-            .background(if(game.done) navy else purple,CircleShape),contentAlignment=Alignment.Center) {
-            AgendaLabel(if(game.done) "≡" else "▶",size=font)
+            .background(if(game.done || channels.isEmpty()) navy else purple,CircleShape),contentAlignment=Alignment.Center) {
+            AgendaLabel(when { game.done -> "≡"; channels.isEmpty() -> "🔍"; else -> "▶" },size=font)
         }
     }
 }

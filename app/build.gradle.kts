@@ -12,9 +12,9 @@ android {
         applicationId = "com.example.m3uplayer"
         minSdk = 22
         targetSdk = 34
-        versionCode = 18
-        versionName = "11.5-prueba"
-        applicationIdSuffix = ".agenda115"
+        versionCode = 19
+        versionName = "11.6-prueba"
+        applicationIdSuffix = ".agenda116"
     }
 
     buildTypes {

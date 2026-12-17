@@ -4,8 +4,24 @@ import org.junit.Test
 import org.junit.Assert.*
 import org.json.JSONObject
 import com.example.m3uplayer.data.M3uParser
+import com.example.m3uplayer.data.Channel
 
 class AgendaTest {
+    @Test fun noUnrelatedSignalsAndSafeManualSearch() {
+        val ch=Channel("1","DAZN IND LATAM","https://example.invalid/lat",null,"Deportes")
+        val regional=ch.copy(name="Canal Regional",group="Noticias",url="https://example.invalid/news")
+        val directory=AgendaChannels.Builder().apply {
+            add(listOf(ch,regional,ch.copy(group="Adultos",url="https://example.invalid/pin")),"TV en vivo")
+            add(listOf(regional,ch.copy(name="DAZN 1 USA",url="https://example.invalid/one")),"Lista 2")
+        }.snapshot()
+        val game=Fixture("nba",0L,"NBA","","Pacers","Warriors","","",true,false,"",listOf("DAZN IND US"))
+        assertTrue(fixtureMatches(game,directory.stations).isEmpty())
+        assertTrue(directory.search("  ").isEmpty())
+        assertEquals(2,directory.search("DAZN").size)
+        assertEquals(listOf(regional),directory.search("regional"))
+        assertEquals(2,directory.sporting.size)
+        assertEquals("TV en vivo",directory.sources[regional.url])
+    }
     @Test fun touchDays() {
         assertEquals(1,swipeDay(0,-70f,56f))
         assertEquals(0,swipeDay(1,70f,56f))
