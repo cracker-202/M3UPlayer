@@ -253,7 +253,7 @@ fun App(vm: MainViewModel) {
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
-            Box(
+            if (!agenda || cineSection != CineSection.LIVE_TV) Box(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (
@@ -452,7 +452,15 @@ fun App(vm: MainViewModel) {
 
             Box(modifier = Modifier.weight(1f)) {
                 if (agenda && cineSection == CineSection.LIVE_TV) {
-                    AgendaScreen(state, vm, playback != null, { agenda = false }) { channels, pos ->
+                    AgendaScreen(
+                        state = state,
+                        playing = playback != null,
+                        close = { agenda = false },
+                        onNavigate = { agenda = false; cineSection = it; vm.setQuery("") },
+                        search = { showSearchDialog = true },
+                        refresh = vm::refresh,
+                        loadList = vm::agendaChannels
+                    ) { channels, pos ->
                         playback = PlaybackRequest(channels, pos)
                     }
                 } else when (cineSection) {
