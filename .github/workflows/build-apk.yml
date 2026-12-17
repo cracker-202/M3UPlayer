@@ -1,9 +1,9 @@
-name: Build Zorrillo TV 11.5 sports agenda
+name: Prepare Zorrillo TV 11.5 OTA
 
 on:
   workflow_dispatch:
   push:
-    branches: [zorrillo-v11-5-agenda-test]
+    branches: [zorrillo-v11-5-ota]
 
 permissions:
   contents: read
@@ -45,12 +45,12 @@ jobs:
         if: steps.audio.outputs.cache-hit != 'true'
         run: bash scripts/build-audio.sh
 
-      - name: Build isolated app and exercise agenda, remote and touch
+      - name: Build release and test sports agenda, TV remote and touch
         env:
           CHECK_SPORTS_FEEDS: '1'
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+          ./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest
 
       - name: Test results
         if: always()
@@ -79,25 +79,68 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-      - name: Verify isolated package, signature and audio
+      - name: Sign Zorrillo TV with original key
+        env:
+          KEYSTORE_B64: ${{ secrets.ZORRILLO_KEYSTORE_B64 }}
         run: |
-          set -eu
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          test "$(apkanalyzer manifest application-id "$APK")" = "com.example.m3uplayer.agenda115"
-          test "$(apkanalyzer manifest version-name "$APK")" = "11.5-prueba"
-          test "$(apkanalyzer manifest version-code "$APK")" = "18"
-          SIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          "$SIGNER" verify "$APK"
-          unzip -Z1 "$APK" > "$RUNNER_TEMP/list"
-          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
-            grep -E "^lib/$abi/.*ffmpeg.*\.so$" "$RUNNER_TEMP/list"
-          done
-          sha256sum "$APK"
-          mv "$APK" "$(dirname "$APK")/Zorrillo-TV-11.5-Prueba.apk"
+          set -euo pipefail
+          umask 077
 
-      - name: Save APK
+          KEY="$RUNNER_TEMP/zorrillo.keystore"
+          trap 'rm -f "$KEY"' EXIT
+
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEY"
+
+          SIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+
+          APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          mkdir -p ota
+          OUT="ota/Zorrillo-TV-11.5.apk"
+
+          "$SIGNER" sign \
+            --ks "$KEY" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out "$OUT" "$APK"
+
+          "$SIGNER" verify --print-certs "$OUT" > "$RUNNER_TEMP/firma.txt"
+
+          grep -qi 'ec2e1c8e0a0a428ae911189e9e8bab1efb1d4b3ec0093e8ad37e96312613ae4b' "$RUNNER_TEMP/firma.txt"
+
+          unset KEYSTORE_B64
+          rm -f "$APK" "$KEY"
+          unzip -Z1 "$OUT" > "$RUNNER_TEMP/lib-list"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            grep -E "^lib/$abi/.*ffmpeg.*\.so$" "$RUNNER_TEMP/lib-list"
+          done
+          sha256sum "$OUT"
+
+          echo "FIRMA ORIGINAL VERIFICADA"
+
+
+          test "$(apkanalyzer manifest application-id "$OUT")" = "com.example.m3uplayer"
+          test "$(apkanalyzer manifest version-code "$OUT")" = "18"
+          test "$(apkanalyzer manifest version-name "$OUT")" = "11.5"
+          test "$(apkanalyzer manifest debuggable "$OUT")" = "false"
+          python3 - <<'PY'
+          import json,hashlib,pathlib
+          apk=pathlib.Path("ota/Zorrillo-TV-11.5.apk")
+          assert 0 < apk.stat().st_size < 150*1024*1024
+          data=dict(versionCode=18,versionName="11.5",apkUrl="https://pub-90a35ea33eb044fb83410d8889a780da.r2.dev/"+apk.name,sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),notes="Agenda deportiva con eventos en vivo, marcadores, filtros por deporte y selección automática de canales.")
+          apk.with_name("version.json").write_text(json.dumps(data,ensure_ascii=False,indent=2))
+          PY
+
+      - name: Verify current update endpoint
+        continue-on-error: true
+        run: |
+          curl --max-time 15 -sS -o "$RUNNER_TEMP/manifest" -w "OTA endpoint HTTP %{http_code}\\n" 'https://pub-90a35ea33eb044fb83410d8889a780da.r2.dev/version.json'
+          python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); print("OTA existing version code:",int(v["versionCode"]))' "$RUNNER_TEMP/manifest"
+      - name: Save signed OTA package
         uses: actions/upload-artifact@v4
         with:
-          name: Zorrillo-TV-11.5-Prueba
-          path: app/build/outputs/apk/debug/Zorrillo-TV-11.5-Prueba.apk
+          name: Zorrillo-TV-11.5-OTA
+          path: |
+            ota/Zorrillo-TV-11.5.apk
+            ota/version.json
           if-no-files-found: error
