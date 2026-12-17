@@ -4,58 +4,129 @@ import com.example.m3uplayer.data.Channel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import okhttp3.*
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resumeWithException
+
+internal enum class Sport(val title:String, val icon:String) {
+    ALL("Todos","⠿"), SOCCER("Fútbol","⚽"), NBA("NBA","🏀"), NFL("NFL","🏈"),
+    GOLF("Golf","⛳"), UFC("UFC","🥊"), MLB("MLB","⚾")
+}
+internal val sportTabs = listOf(Sport.ALL, Sport.SOCCER, Sport.NBA, Sport.NFL, Sport.GOLF, Sport.UFC)
+internal enum class AgendaMode { DAY, LIVE, NEXT }
 
 internal data class Fixture(
     val id:String, val time:Long, val league:String, val emblem:String,
     val home:String, val away:String, val left:String, val right:String,
-    val live:Boolean, val done:Boolean, val score:String, val networks:List<String>
+    val live:Boolean, val done:Boolean, val score:String, val networks:List<String>,
+    val sport:Sport=Sport.SOCCER, val clock:String="", val endDay:String="",
+    val stale:Boolean=false, val timeValid:Boolean=true
 )
-internal data class Schedule(val games:List<Fixture>, val failures:Int)
+internal data class Schedule(val games:List<Fixture>, val failures:Int, val total:Int=Fixtures.leagues.size) {
+    val unavailable get() = failures == total && total > 0
+}
 internal fun agendaDate(t:Long, pattern:String) =
     SimpleDateFormat(pattern,Locale("es","MX")).format(Date(t))
 
+internal fun List<Fixture>.bySport(sport:Sport) = if (sport == Sport.ALL) this else filter { it.sport == sport }
+internal fun List<Fixture>.byMode(mode:AgendaMode) = when(mode) {
+    AgendaMode.DAY -> this
+    AgendaMode.LIVE -> filter { it.live && !it.done && !it.stale }
+    AgendaMode.NEXT -> filter { !it.live && !it.done && !it.stale }
+}
+
+private fun JSONObject.str(key:String) = if (isNull(key)) "" else optString(key).trim()
+private fun JSONArray?.objects() = (0 until (this?.length() ?: 0)).mapNotNull { this?.optJSONObject(it) }
+
 internal object Fixtures {
-    private val leagues=linkedMapOf(
+    val leagues=linkedMapOf(
         "soccer/mex.1" to "Liga MX", "soccer/esp.1" to "LaLiga",
         "soccer/uefa.champions" to "Champions", "soccer/eng.1" to "Premier League",
         "basketball/nba" to "NBA", "football/nfl" to "NFL", "baseball/mlb" to "MLB",
         "soccer/usa.1" to "MLS", "soccer/ita.1" to "Serie A", "soccer/ger.1" to "Bundesliga",
-        "soccer/uefa.europa" to "Europa League", "soccer/fifa.world" to "Mundial"
+        "soccer/uefa.europa" to "Europa League", "soccer/fifa.world" to "Mundial",
+        "golf/pga" to "PGA Tour", "mma/ufc" to "UFC"
     )
-    private val http=OkHttpClient.Builder().callTimeout(9,TimeUnit.SECONDS).build()
-    private val gate=Semaphore(3)
-    private val cache=mutableMapOf<String,Pair<Long,List<Fixture>>>()
-    suspend fun get(day:String,force:Boolean):Schedule = coroutineScope {
+    private val http=OkHttpClient.Builder().callTimeout(8,TimeUnit.SECONDS).build()
+    private val gate=Semaphore(4)
+    private data class CacheEntry(val at:Long, val rows:List<Fixture>)
+    private val cache=object:LinkedHashMap<String,CacheEntry>(120,0.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,CacheEntry>?) = size>112
+    }
+
+    // Stop the call as soon as the user changes day or starts the player.
+    private suspend fun download(path:String, range:String):String = suspendCancellableCoroutine { cont ->
+        val url="https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard?dates=$range&limit=100"
+        val call=http.newCall(Request.Builder().url(url).build())
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object:Callback {
+            override fun onFailure(call:Call,e:IOException) { cont.resumeWithException(e) }
+            override fun onResponse(call:Call,response:Response) {
+                val body=runCatching {
+                    response.use { check(it.isSuccessful); requireNotNull(it.body).string() }
+                }
+                cont.resumeWith(body)
+            }
+        })
+    }
+
+    // Include adjacent provider days. Only the local day is displayed, including live overtime.
+    internal fun range(day:String):String {
+        val fmt=SimpleDateFormat("yyyyMMdd",Locale.US)
+        val cal=Calendar.getInstance().apply { time=requireNotNull(fmt.parse(day)); add(Calendar.DATE,-1) }
+        val from=fmt.format(cal.time)
+        cal.add(Calendar.DATE,2)
+        return from+"-"+fmt.format(cal.time)
+    }
+    internal fun forDay(rows:List<Fixture>, day:String, now:Long):List<Fixture> {
+        val today=agendaDate(now,"yyyyMMdd")
+        val local=SimpleDateFormat("yyyyMMdd",Locale.US)
+        val utc=SimpleDateFormat("yyyyMMdd",Locale.US).apply { timeZone=TimeZone.getTimeZone("UTC") }
+        return rows.mapNotNull { g ->
+            if (g.sport == Sport.GOLF) {
+                // Tournament dates are calendar dates. Do not shift midnight to the previous night.
+                val start=utc.format(Date(g.time))
+                if (day < start || day > g.endDay.ifEmpty { start }) null
+                else if (day > today && g.done) null
+                else if (day > today) g.copy(live=false, clock="", score="", timeValid=false) else g
+            } else {
+                val localDay=local.format(Date(g.time))
+                if (localDay==day || (day==today && g.live && localDay<day && now-g.time<86400000L)) g else null
+            }
+        }
+    }
+
+    suspend fun get(day:String,force:Boolean):Schedule = withContext(Dispatchers.Default) {
+        val window=range(day)
         val results=leagues.map { (path,title) ->
-            async(Dispatchers.IO) {
+            async {
                 gate.withPermit {
                     val key=path+day
                     val old=synchronized(cache){cache[key]}
                     val now=System.currentTimeMillis()
-                    val ttl=if(day==agendaDate(now,"yyyyMMdd")) 90000L else 1800000L
-                    if(!force && old!=null && now-old.first in 0L..ttl) old.second to false
+                    val ttl=when {
+                        day!=agendaDate(now,"yyyyMMdd") -> 1200000L
+                        old?.rows?.any { it.live || (!it.done && it.time <= now+120000L) } == true -> 25000L
+                        else -> 180000L
+                    }
+                    if(!force && old!=null && now-old.at in 0L..ttl) old.rows to false
                     else try {
-                        val url="https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard?dates=$day&limit=100"
-                        val data=http.newCall(Request.Builder().url(url).build()).execute().use {
-                            check(it.isSuccessful)
-                            JSONObject(it.body!!.string())
-                        }
+                        val json=JSONObject(download(path,window))
                         ensureActive()
-                        val rows=parse(data,title,path)
-                        synchronized(cache) {
-                            if(cache.size>=120) cache.clear()
-                            cache[key]=now to rows
-                        }
+                        val rows=forDay(parse(json,title,path),day,now)
+                        synchronized(cache) { cache[key]=CacheEntry(now,rows) }
                         rows to false
-                    } catch(e:CancellationException){throw e}
-                    catch(_:Exception){old?.second.orEmpty() to true}
+                    } catch(e:CancellationException) { throw e }
+                    catch(_:Exception) {
+                        // Keep the calendar useful offline without counting stale games as live.
+                        old?.rows.orEmpty().map { if(it.done) it else it.copy(live=false,stale=true,clock="") } to true
+                    }
                 }
             }
         }.awaitAll()
@@ -63,49 +134,98 @@ internal object Fixtures {
             .sortedWith(compareByDescending<Fixture>{it.live}.thenBy{it.done}.thenBy{it.time}),
             results.count { it.second })
     }
+
+    private fun clock(sport:Sport, status:JSONObject?, type:JSONObject?):String {
+        val state=type?.str("name")
+        if(state=="STATUS_HALFTIME") return if(sport==Sport.SOCCER) "Descanso" else "MT"
+        if(state=="STATUS_END_PERIOD") return "Pausa"
+        if(state=="STATUS_SHOOTOUT") return "Penales"
+        if(state=="STATUS_DELAYED") return "Demora"
+        val p=status?.optInt("period",0) ?: 0
+        val display=status?.str("displayClock").orEmpty().takeUnless { it=="-" }.orEmpty()
+        return when(sport) {
+            Sport.SOCCER -> display.replace("'","′").let { if(it.isNotEmpty() && it.all(Char::isDigit)) "$it′" else it }
+            Sport.NFL, Sport.NBA -> listOf(when { p>4 -> "TE"; p>0 -> "C$p"; else -> "" },display)
+                .filter { it.isNotEmpty() }.joinToString(" ")
+            Sport.GOLF -> if(p>0) "Ronda $p" else ""
+            Sport.UFC -> if(p>0) "R$p $display".trim() else display
+            Sport.MLB -> if(p>0) "$p.ª" else ""
+            else -> display
+        }
+    }
+    private fun networks(c:JSONObject):List<String> {
+        val nets=linkedSetOf<String>()
+        for(b in c.optJSONArray("broadcasts").objects()) {
+            val names=b.optJSONArray("names") ?: continue
+            for(i in 0 until names.length()) nets.add(names.optString(i))
+        }
+        if(nets.isEmpty() && c.str("broadcast").isNotBlank()) nets.add(c.str("broadcast"))
+        val geo=linkedSetOf<String>()
+        for(report in c.optJSONArray("geoBroadcasts").objects()) {
+            val brand=report.optJSONObject("media")?.str("shortName").orEmpty()
+            if(brand.isBlank()) continue
+            val country=report.str("region").uppercase(Locale.ROOT)
+            geo.add(if(country in regionNames && region(brand)==null) "$brand $country" else brand)
+        }
+        val detailed=geo.filter{region(it)!=null}.map{station(it)}.toSet()
+        return (nets+geo).filter { it.isNotBlank() && it!="null" && (region(it)!=null || station(it) !in detailed) }
+    }
     internal fun parse(data:JSONObject,title:String,path:String):List<Fixture> {
         val events=data.getJSONArray("events")
         val emblem=data.optJSONArray("leagues")?.optJSONObject(0)?.optJSONArray("logos")
-            ?.optJSONObject(0)?.optString("href").orEmpty()
-        val utc=SimpleDateFormat("yyyy-MM-dd'T'HH:mm",Locale.US).apply {timeZone=TimeZone.getTimeZone("UTC")}
+            ?.optJSONObject(0)?.str("href").orEmpty()
+        val utc=SimpleDateFormat("yyyy-MM-dd'T'HH:mm",Locale.US).apply {
+            timeZone=TimeZone.getTimeZone("UTC"); isLenient=false
+        }
+        val sport=when(path.substringBefore('/')) {
+            "basketball" -> Sport.NBA
+            "football" -> Sport.NFL
+            "baseball" -> Sport.MLB
+            "mma" -> Sport.UFC
+            "golf" -> Sport.GOLF
+            else -> Sport.SOCCER
+        }
         val out=mutableListOf<Fixture>()
-        for(i in 0 until events.length()) {
-            val ev=events.optJSONObject(i)?:continue
-            val c=ev.optJSONArray("competitions")?.optJSONObject(0)?:continue
-            val teams=c.optJSONArray("competitors")?:continue
-            val a=teams.optJSONObject(0)?:continue
-            val b=teams.optJSONObject(1)?:continue
-            val (h,v)=if(a.optString("homeAway")=="away") b to a else a to b
-            val ht=h.optJSONObject("team")?:continue
-            val vt=v.optJSONObject("team")?:continue
-            val status=(c.optJSONObject("status")?:ev.optJSONObject("status"))?.optJSONObject("type")
-            val state=status?.optString("state")
-            if(status?.optString("name") in listOf("STATUS_CANCELED","STATUS_POSTPONED")) continue
-            val time=runCatching { utc.parse(ev.getString("date"))!!.time }.getOrNull()?:continue
-            val networks=linkedSetOf<String>()
-            c.optJSONArray("broadcasts")?.let { groups ->
-                for(j in 0 until groups.length()) groups.optJSONObject(j)?.optJSONArray("names")?.let { names ->
-                    for(k in 0 until names.length()) networks.add(names.optString(k))
+        for((i,ev) in events.objects().withIndex()) {
+            val competitions=ev.optJSONArray("competitions").objects()
+            for ((j,c) in competitions.withIndex()) {
+                if (j>0 && sport!=Sport.UFC) break
+                val date=c.str("date").ifBlank { ev.str("date") }
+                val time=runCatching { utc.parse(date)!!.time }.getOrNull() ?: continue
+                val status=c.optJSONObject("status") ?: ev.optJSONObject("status")
+                val type=status?.optJSONObject("type")
+                val state=type?.str("state")
+                val name=type?.str("name")
+                if(name in listOf("STATUS_CANCELED","STATUS_CANCELLED","STATUS_POSTPONED","STATUS_SUSPENDED")) continue
+                val done=state=="post" || type?.optBoolean("completed")==true
+                val live=state=="in" && !done && name!="STATUS_DELAYED"
+                val clock=if(live) clock(sport,status,type) else ""
+                val id=path+":"+ev.str("id").ifEmpty{i.toString()}+":"+c.str("id").ifEmpty{j.toString()}
+                val nets=networks(c).ifEmpty { networks(ev) }
+                if(sport==Sport.GOLF) {
+                    val event=ev.str("name").ifBlank { ev.str("shortName") }
+                    if(event.isBlank()) continue
+                    val end=c.str("endDate").ifBlank{ev.str("endDate")}.take(10).replace("-","")
+                    out+=Fixture(id,time,title,emblem,event,"","","",live,done,"",nets,sport,clock,end,timeValid=false)
+                    continue
                 }
+                val teams=c.optJSONArray("competitors") ?: continue
+                val a=teams.optJSONObject(0) ?: continue
+                val b=teams.optJSONObject(1) ?: continue
+                val (h,v)=if(a.str("homeAway")=="away") b to a else a to b
+                val who=if(sport==Sport.UFC) "athlete" else "team"
+                val ht=h.optJSONObject(who) ?: continue
+                val vt=v.optJSONObject(who) ?: continue
+                fun label(t:JSONObject)=t.str("shortDisplayName").ifBlank { t.str("displayName") }
+                    .ifBlank { t.str("fullName") }.ifBlank { t.str("shortName") }
+                fun mark(t:JSONObject)=t.str("logo").ifBlank { t.optJSONObject("flag")?.str("href").orEmpty() }
+                fun points(t:JSONObject)=t.optJSONObject("score")?.str("displayValue") ?: t.str("score")
+                if(label(ht).isBlank() || label(vt).isBlank()) continue
+                val score=if((live || done) && sport!=Sport.UFC && points(h).isNotEmpty() && points(v).isNotEmpty())
+                    points(h)+" – "+points(v) else "VS"
+                out+=Fixture(id,time,title,emblem,label(ht),label(vt),mark(ht),mark(vt),live,done,score,
+                    nets,sport,clock,timeValid=c.optBoolean("timeValid",true))
             }
-            c.optJSONArray("geoBroadcasts")?.let { groups ->
-                val geo=linkedSetOf<String>()
-                for(j in 0 until groups.length()) {
-                    val report=groups.optJSONObject(j)?:continue
-                    val brand=report.optJSONObject("media")?.optString("shortName").orEmpty()
-                    if(brand.isBlank() || brand=="null") continue
-                    val country=report.optString("region").uppercase(Locale.ROOT)
-                    geo.add(if(country in regionNames && region(brand)==null) "$brand $country" else brand)
-                }
-                val detailed=geo.filter{region(it)!=null}.map{station(it)}.toSet()
-                networks.removeAll { region(it)==null && station(it) in detailed }
-                networks.addAll(geo.filterNot { region(it)==null && station(it) in detailed })
-            }
-            fun name(t:JSONObject)=t.optString("shortDisplayName").ifBlank { t.optString("displayName") }
-            out+=Fixture(path+ev.optString("id",i.toString()),time,title,emblem,name(ht),name(vt),
-                ht.optString("logo"),vt.optString("logo"),state=="in",state=="post",
-                if(state=="pre"||!h.has("score")) "VS" else h.optString("score")+" – "+v.optString("score"),
-                networks.filter{it.isNotBlank() && it!="null"})
         }
         return out
     }
@@ -158,7 +278,7 @@ internal fun fixtureMatches(game:Fixture, channels:Map<String,List<Channel>>):Li
     }
     return priorities.keys.sortedBy { priorities[it] }.distinctBy{it.url}
 }
-private val sports=Regex("FS1|FS2|DEPORT|SPORT|FUTBOL|FÚTBOL|ESPN|TUDN|DAZN|LALIGA|LA LIGA|DSports|NFL|NBA|MLB|TNT SPORTS|GOL TV|F1 TV|BEIN|TYC|UNIVISION|TELEMUNDO|UNIMAS|AZTECA 7|CANAL 5|FOX|^ABC$|^CBS$|^NBC$|^TNT$",RegexOption.IGNORE_CASE)
+private val sports=Regex("GOLF|PGA TOUR|UFC|MMA|FIGHT|COMBATE|FS1|FS2|DEPORT|SPORT|FUTBOL|FÚTBOL|ESPN|TUDN|DAZN|LALIGA|LA LIGA|DSports|NFL|NBA|MLB|TNT SPORTS|GOL TV|F1 TV|BEIN|TYC|UNIVISION|TELEMUNDO|UNIMAS|AZTECA 7|CANAL 5|FOX|^ABC$|^CBS$|^NBC$|^TNT$",RegexOption.IGNORE_CASE)
 internal fun sportsOnly(rows:List<Channel>)=rows.filter {
     !isAdultChannel(it) && (sports.containsMatchIn(it.name)||sports.containsMatchIn(it.group))
 }
