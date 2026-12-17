@@ -87,9 +87,11 @@ class AgendaUiTest {
         tag("live").assertIsSelected()
         tag("live-count").assertTextEquals("4")
         tag("sport-SOCCER").performSemanticsAction(SemanticsActions.RequestFocus)
+        tag("sport-SOCCER").assertIsFocused()
         tag("sport-SOCCER").performKeyInput { pressKey(Key.DirectionRight) }
         tag("sport-NBA").assertIsFocused()
-        tag("sport-NBA").performKeyInput { pressKey(Key.DirectionLeft); pressKey(Key.DirectionCenter) }
+        tag("sport-NBA").performKeyInput { pressKey(Key.DirectionLeft) }
+        tag("sport-SOCCER").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         tag("sport-SOCCER").assertIsSelected()
         tag("live-count").assertTextEquals("3")
         tag("event-three").assertIsDisplayed()

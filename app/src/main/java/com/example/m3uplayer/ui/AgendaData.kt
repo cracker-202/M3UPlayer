@@ -69,7 +69,7 @@ internal object Fixtures {
             override fun onFailure(call:Call,e:IOException) { cont.resumeWithException(e) }
             override fun onResponse(call:Call,response:Response) {
                 val body=runCatching {
-                    response.use { check(it.isSuccessful); requireNotNull(it.body).string() }
+                    response.use { check(it.isSuccessful){"HTTP ${it.code}"}; requireNotNull(it.body).string() }
                 }
                 cont.resumeWith(body)
             }
@@ -102,24 +102,53 @@ internal object Fixtures {
         }
     }
 
+    // Team feeds accept single dates. Include the edge of the local day in Eastern
+    // time and check for games carrying past midnight early in the morning.
+    internal fun teamDates(day:String, now:Long):List<String> {
+        val local=SimpleDateFormat("yyyyMMdd",Locale.US)
+        val source=SimpleDateFormat("yyyyMMdd",Locale.US).apply {
+            timeZone=TimeZone.getTimeZone("America/New_York")
+        }
+        val start=Calendar.getInstance().apply {time=requireNotNull(local.parse(day))}
+        val dates=linkedSetOf(day, source.format(start.time))
+        val end=(start.clone() as Calendar).apply {add(Calendar.DATE,1); add(Calendar.SECOND,-1)}
+        dates.add(source.format(end.time))
+        val current=Calendar.getInstance().apply {timeInMillis=now}
+        if(local.format(current.time)==day && current.get(Calendar.HOUR_OF_DAY)<7) {
+            start.add(Calendar.DATE,-1)
+            dates.add(local.format(start.time))
+        }
+        return dates.toList()
+    }
+
+    internal suspend fun fetch(path:String,window:String):List<Fixture> {
+        val json=JSONObject(download(path,window))
+        currentCoroutineContext().ensureActive()
+        return parse(json,leagues.getValue(path),path)
+    }
+
     suspend fun get(day:String,force:Boolean):Schedule = withContext(Dispatchers.Default) {
+        val now=System.currentTimeMillis()
+        val today=agendaDate(now,"yyyyMMdd")
+        val teamDates=teamDates(day,now)
         val window=range(day)
-        val results=leagues.map { (path,title) ->
+        val requests=leagues.keys.flatMap { path ->
+            if(path=="golf/pga" || path=="mma/ufc") listOf(path to window)
+            else teamDates.map { date -> path to date }
+        }.sortedBy { (_,date) -> if(date==day || '-' in date) 0 else 1 }
+        val results=requests.map { (path,dates) ->
             async {
                 gate.withPermit {
-                    val key=path+day
+                    val key=path+":"+dates
                     val old=synchronized(cache){cache[key]}
-                    val now=System.currentTimeMillis()
                     val ttl=when {
-                        day!=agendaDate(now,"yyyyMMdd") -> 1200000L
                         old?.rows?.any { it.live || (!it.done && it.time <= now+120000L) } == true -> 25000L
+                        day!=today && dates>today -> 1200000L
                         else -> 180000L
                     }
                     if(!force && old!=null && now-old.at in 0L..ttl) old.rows to false
                     else try {
-                        val json=JSONObject(download(path,window))
-                        ensureActive()
-                        val rows=forDay(parse(json,title,path),day,now)
+                        val rows=fetch(path,dates)
                         synchronized(cache) { cache[key]=CacheEntry(now,rows) }
                         rows to false
                     } catch(e:CancellationException) { throw e }
@@ -130,9 +159,10 @@ internal object Fixtures {
                 }
             }
         }.awaitAll()
-        Schedule(results.flatMap { it.first }.distinctBy { it.id }
+        val rows=results.sortedBy { it.second }.flatMap { it.first }.distinctBy { it.id }
+        Schedule(forDay(rows,day,now)
             .sortedWith(compareByDescending<Fixture>{it.live}.thenBy{it.done}.thenBy{it.time}),
-            results.count { it.second })
+            results.count { it.second },results.size)
     }
 
     private fun clock(sport:Sport, status:JSONObject?, type:JSONObject?):String {

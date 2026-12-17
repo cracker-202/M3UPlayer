@@ -10,6 +10,10 @@ import androidx.compose.ui.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.*
 import com.example.m3uplayer.data.Channel
 import java.util.Calendar
@@ -24,6 +28,19 @@ import kotlinx.coroutines.sync.withPermit
     play:(List<Channel>,Int)->Unit
 ) {
     val tv=isTelevision()
+    val focus=LocalFocusManager.current
+    val inputs=LocalInputModeManager.current
+    val remote=if(!tv || playing) Modifier else Modifier.onPreviewKeyEvent { e ->
+        if(e.type!=KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        val direction=when(e.key) {
+            Key.DirectionLeft -> FocusDirection.Left
+            Key.DirectionRight -> FocusDirection.Right
+            Key.DirectionUp -> FocusDirection.Up
+            Key.DirectionDown -> FocusDirection.Down
+            else -> return@onPreviewKeyEvent false
+        }
+        focus.moveFocus(direction)
+    }
     var day by remember { mutableIntStateOf(0) }
     var sport by remember { mutableStateOf(Sport.ALL) }
     var choice by remember { mutableStateOf<AgendaMode?>(null) }
@@ -145,6 +162,7 @@ import kotlinx.coroutines.sync.withPermit
     LaunchedEffect(showPicker,query,all,selected?.id){pickerList.scrollToItem(0)}
     LaunchedEffect(tv,showPicker,playing,showPicker && options.isEmpty(),query,all,searchOpen) {
         if(tv && !playing && !searchOpen) {
+            inputs.requestInputMode(InputMode.Keyboard)
             withFrameNanos { }
             if(showPicker && options.isNotEmpty()) {
                 pickerList.scrollToItem(0)
@@ -164,7 +182,7 @@ import kotlinx.coroutines.sync.withPermit
         if(it!=day) changeDay(it)
     }
     val signalCount=(if(index.size==1) "1 señal" else "${index.size} señales")+(if(indexing) "…" else if(lost>0) " · parcial" else "")
-    BoxWithConstraints(Modifier.fillMaxSize().background(AgendaNavy).then(swipe)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(AgendaNavy).then(swipe).then(remote)) {
         val small=maxHeight<445.dp || maxWidth<850.dp
         val tiny=maxHeight<325.dp
         val font=if(maxWidth<680.dp) 11 else if(small) 12 else 15

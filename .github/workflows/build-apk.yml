@@ -45,22 +45,9 @@ jobs:
         if: steps.audio.outputs.cache-hit != 'true'
         run: bash scripts/build-audio.sh
 
-      - name: Check scoreboard coverage with sample dates
-        continue-on-error: true
-        run: |
-          python3 - <<'PY'
-          import json, urllib.request
-          for league, dates in [('basketball/nba','20250101-20250103'), ('soccer/esp.1','20250404-20250406'), ('football/nfl','20250104-20250106'), ('golf/pga','20250410-20250412'), ('mma/ufc','20250307-20250309')]:
-              try:
-                  url=f'https://site.api.espn.com/apis/site/v2/sports/{league}/scoreboard?dates={dates}&limit=100'
-                  with urllib.request.urlopen(url,timeout=8) as res:
-                      rows=json.load(res)['events']
-                      print(league, len(rows), 'events,', sum(len(e.get('competitions', [])) for e in rows), 'competitions')
-              except Exception as e:
-                  print(league, type(e).__name__, str(e)[:80])
-          PY
-
       - name: Build isolated app and exercise agenda, remote and touch
+        env:
+          CHECK_SPORTS_FEEDS: '1'
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
@@ -74,6 +61,9 @@ jobs:
           for path in Path('app/build/test-results').rglob('TEST-*.xml'):
               suite = ET.parse(path).getroot()
               print(suite.get("name"), suite.get("tests"), "tests,", suite.get("failures"), "failures")
+              for line in (suite.findtext('system-out') or '').splitlines():
+                  if line.startswith('SCOREBOARD '):
+                      print(line)
               for t in suite.iter('testcase'):
                   failure = t.find('failure')
                   if failure is not None:

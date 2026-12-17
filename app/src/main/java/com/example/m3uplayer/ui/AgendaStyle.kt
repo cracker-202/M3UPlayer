@@ -8,6 +8,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
@@ -49,7 +51,8 @@ internal val AgendaDim=Color(0xffc3cde4)
     val fill=remember(base) {
         Brush.verticalGradient(listOf(lerp(base,Color.White,0.045f),lerp(base,Color.Black,0.11f)))
     }
-    Row(mod.clip(shape).background(fill)
+    val remote=if(isTelevision()) Modifier.focusProperties {canFocus=true} else Modifier
+    Row(mod.then(remote).clip(shape).background(fill)
         .border(if(focus) 2.5.dp else 0.7.dp,if(focus) AgendaGold else Color.White.copy(alpha=0.06f),shape)
         .semantics { selected=chosen }.onFocusChanged {focus=it.isFocused}
         .clickable(role=Role.Button, onClick=action),
@@ -124,7 +127,14 @@ internal val AgendaDim=Color(0xffc3cde4)
             AgendaLabel("POWERED BY: skunk sv.",Modifier.padding(start=11.dp),font-3,AgendaGold)
         }
         Image(painterResource(R.drawable.agenda_banner),"Agenda deportiva",
-            Modifier.weight(2.32f).fillMaxHeight(),contentScale=ContentScale.Fit)
+            Modifier.weight(2.32f).fillMaxHeight().drawWithContent {
+                drawContent()
+                // Feather the artwork into the surrounding navy on different aspect ratios.
+                val w=minOf(size.width,size.height*895f/185f)
+                val x=(size.width-w)/2
+                drawRect(Brush.horizontalGradient(0f to AgendaNavy,0.09f to Color.Transparent,
+                    0.91f to Color.Transparent,1f to AgendaNavy,startX=x,endX=x+w))
+            },contentScale=ContentScale.Fit)
         Box(Modifier.weight(1f),contentAlignment=Alignment.CenterEnd) {
             AgendaTile(Modifier.fillMaxWidth(0.85f).height(44.dp).testTag("agenda-back"),action=goBack) {
                 AgendaLabel(if(picker) "‹  Agenda" else "‹  TV en vivo",size=font,strong=true)
