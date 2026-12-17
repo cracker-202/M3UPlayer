@@ -21,6 +21,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable internal fun AgendaScreen(
     state:UiState, playing:Boolean, close:()->Unit, onNavigate:(CineSection)->Unit,
     search:()->Unit, refresh:()->Unit, loadList:suspend (String,Boolean)->List<Channel>,
